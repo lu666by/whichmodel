@@ -1,0 +1,112 @@
+# whichmodel
+
+[![CI](https://github.com/lu666by/whichmodel/actions/workflows/ci.yml/badge.svg)](https://github.com/lu666by/whichmodel/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.10%E2%80%933.13-blue)
+![License](https://img.shields.io/badge/license-MIT-green)
+
+[English](README.md) | **简体中文**
+
+**这个 API 背后跑的真是它声称的模型吗？按 token 计费的账单是实打实的吗？** whichmodel 可以审计任何 OpenAI 兼容的接口（中转站、网关、自建服务），给出的是证据而不是感觉：从账单里读出分词器指纹，用统计检验判断它的输出分布是否与真模型一致，检查协议实现和计费，再测一遍并发下的延迟。
+
+```bash
+pip install "whichmodel @ git+https://github.com/lu666by/whichmodel"
+
+export OPENAI_API_KEY=sk-...   # 被审计接口的 key
+export REFERENCE_KEY=sk-...    # 可信来源的 key
+whichmodel audit --base-url https://api.example.com/v1 --model gpt-4o-mini \
+    --claimed-tokenizer o200k \
+    --reference-url https://api.openai.com/v1 --reference-api-key-env REFERENCE_KEY \
+    --out report.md --strict
+```
+
+## 检查什么
+
+| 问题 | 方法 | 请求数 |
+|---|---|---:|
+| 接口背后到底是哪个分词器？ | 对 24 条探针字符串计费，把账单上的 `prompt_tokens` 和每个候选分词器的预测对比。 | 26 |
+| 它的采样和声称的模型一致吗？ | 与可信来源的补全做核双样本检验（MMD），用精确的置换检验算 p 值。 | 2 × 250 |
+| 协议实现对不对？ | 10 项针对性检查：`max_tokens`、usage 加总、SSE 格式、`stream_options`、`stop`、`n`、`seed`、确定性、错误格式。 | 17 |
+| 计费老实吗？ | 用声称模型的分词器重新数一遍补全文本的 token。 | 4 |
+| 并发下表现如何？ | 不同并发度下的首 token 延迟、流式分块间隔和吞吐。 | 44 |
+
+可以用 `--only` / `--skip` 只跑其中几项。加上 `--strict` 后，只要有检查失败、等价性检验拒绝或账单与声称的分词器矛盾，退出码就是 2，方便接进 CI 或作为采购前的验收。
+
+## 为什么需要它
+
+很多应用通过中转站、聚合平台和"OpenAI 兼容"的转售商调用模型，自建接口跑的权重和量化方式也由别人决定。用便宜模型冒充贵模型、换成量化版、偷偷注入系统提示词、多算 token——单看一次回复都看不出来，但在大量回复里会留下统计痕迹。Gao、Liang 和 Guestrin 在 2024 年审计了 31 个提供 Llama 模型的商业接口，其中 11 个的输出分布与 Meta 发布的参考权重不同。whichmodel 把这类审计变成一条命令。
+
+## 工作原理
+
+[方法说明](docs/method.md)里有细节和推导。
+
+### 1. 从账单里读出分词器指纹
+
+每个响应都会报告 `usage.prompt_tokens`，也就是服务商用*实际运行的模型*的分词器数出来的提示词长度。不同分词器在很多字符串上的切法不同（数字怎么分组、连续空格怎么合并、中日韩文字和 emoji 怎么切），所以几条探针字符串就能确定分词器属于哪个家族。
+
+对话模板会额外加 token，而且各家不一样。所以每条探针都**差分**测量：
+
+```
+added(probe) = billed(base + "\n\n" + probe) − billed(base)
+```
+
+模板开销在两次请求里相同，互相抵消；剩下的正好是探针本身增加的 token 数，每个候选分词器都能对同样两个字符串给出精确预测。每条探针一次请求，`max_tokens=1`。内置 8 个家族（OpenAI o200k 和 cl100k、Llama 3、Qwen、DeepSeek-V3、Gemma 3、Phi-4、SmolLM2），也可以用 `--candidate NAME=hf:org/repo` 加入 Hugging Face Hub 上的任何分词器。
+
+### 2. 模型等价性检验
+
+"这个接口跑的是不是模型 X"可以转化成双样本检验：用相同的提示词，分别从被审计接口和 X 的可信来源（官方 API，或者用 [nanoserve](https://github.com/lu666by/nanoserve) 在本地跑权重，即 `--reference-local`）采样补全，再用 Gao 等人（ICLR 2025）提出的 Hamming 核计算最大均值差异（MMD）：
+
+```
+k((i, x), (j, y)) = 1[i = j] · (1/L) · Σ_l 1[x_l = y_l]     （取前 L = 50 个字符）
+```
+
+只在同一提示词内部逐字符比较补全，不需要分词器。统计量是各提示词上两侧无偏 MMD² 的平均值；p 值通过在每个提示词内部打乱"接口/参考"标签得到，在原假设下是精确的。
+
+要多少样本才够？[`benchmarks/power.py`](benchmarks/power.py) 在已知真相的合成模型上做了回答：25 个提示词、α = 0.05 时，100 次审计中拒绝原假设的比例。
+
+| 每个提示词的补全数（每侧） | 同一模型 | 换了模型 | 温度 0.7 vs 1.0 | 温度 0.9 vs 1.0 | logit 噪声 σ = 1.0 | σ = 0.6 | σ = 0.3 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 5（125） | 0.06 | 1.00 | 0.78 | 0.10 | 0.66 | 0.22 | 0.07 |
+| **10（250），默认值** | 0.05 | 1.00 | 0.99 | 0.12 | 0.98 | 0.57 | 0.13 |
+| 20（500） | 0.09 | 1.00 | 1.00 | 0.25 | 1.00 | 0.89 | 0.33 |
+| 40（1000） | 0.01 | 1.00 | 1.00 | 0.52 | 1.00 | 1.00 | 0.59 |
+
+第一列是误报率，保持在 α 附近。换模型用最少的样本就能发现；细微的扰动（在标准差为 2 的 logits 上加高斯噪声，用来模拟量化）需要更多样本。
+
+### 3. 协议与计费检查
+
+每项检查只发几个小请求，返回 PASS、WARN、FAIL 或 INFO，并附上看到的证据：超出 `max_tokens`、`prompt + completion ≠ total`、流没有以 `[DONE]` 结尾或第一个 delta 没有 `role`、`stop` 串漏进输出、`n` 被忽略、错误不是 `4xx {"error": …}` 格式、贪心解码结果不确定、`seed` 不生效，以及补全 token 的计费超出声称分词器对文本的计数（超出 10% 加每个响应 2 个 token）。
+
+### 4. 并发下的延迟
+
+在几个并发度下流式请求，报告首 token 延迟、流式分块之间的间隔、单请求和总吞吐、每块的字符数。分块经常一次带好几个 token，说明服务端在缓冲或用了投机解码；首 token 延迟随并发上升而单请求速度不变，说明是在排队而不是在批处理。
+
+## 一次真实的审计
+
+每次 CI 都会在 CPU 机器上审计 [nanoserve](https://github.com/lu666by/nanoserve) 跑的真实权重：一次是诚实的（SmolLM2-135M-Instruct），另一次用 SmolLM2-360M-Instruct 冒充 135M。报告在每次 [CI 运行](https://github.com/lu666by/whichmodel/actions/workflows/ci.yml)的摘要里。两个模型共用分词器，指纹完全相同，能把它们区分开的是等价性检验。
+
+## 局限
+
+* **指纹只能确定分词器家族，确定不了具体模型。** Qwen2.5-7B 和 Qwen2.5-72B 共用分词器，SmolLM2 各个尺寸也一样。区分同一家族的模型要靠等价性检验。
+* **"不同"只说明不同，不说明为什么。** 换了模型、量化、注入系统提示词、默认采样参数不同，都会改变分布。报告里逐提示词的差异、重复补全的提示和其他几项检查可以帮助缩小范围。
+* **"没有发现差异"不等于证明相同。** 细微的扰动需要更多样本（见上表）；要更严格就调大 `--samples-per-prompt`。
+* **服务商如果能认出审计请求，可以把它们转给真模型。** 内置提示词是公开的：用 `--prompts` 换成自己的，并把审计分散到不同时间。Cai 等人（2025）讨论了这类攻击，认为只有硬件级的可信执行与证明才能彻底解决。
+* **隐藏的推理 token 无法从外部计数**，所以计费检查只覆盖可见文本。
+
+## 开发
+
+```bash
+pip install -e ".[dev]"
+pytest
+```
+
+测试跑在一个假的 OpenAI 服务（[`tests/fake_api.py`](tests/fake_api.py)）上，它可以通过开关制造特定的问题（换模型、logits 加噪声、忽略 `max_tokens`、流不以 `[DONE]` 结尾、多算 token……），所以每项检查都正反两面测过。CI 在 Linux、Windows、macOS 上跑测试，加载每个内置分词器，并按上文审计 nanoserve。
+
+## 参考文献
+
+* I. Gao, P. Liang, C. Guestrin. [Model Equality Testing: Which Model Is This API Serving?](https://arxiv.org/abs/2410.20247) ICLR 2025.
+* W. Cai, T. Shi, X. Zhao, D. Song. [Are You Getting What You Pay For? Auditing Model Substitution in LLM APIs](https://arxiv.org/abs/2504.04715). 2025.
+* A. Gretton, K. Borgwardt, M. Rasch, B. Schölkopf, A. Smola. A Kernel Two-Sample Test. JMLR 13, 2012.
+
+## 许可证
+
+MIT

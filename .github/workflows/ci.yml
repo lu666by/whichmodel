@@ -1,0 +1,149 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  HF_HUB_DISABLE_PROGRESS_BARS: "1"
+
+jobs:
+  lint:
+    name: lint & types
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: mypy src
+
+  test:
+    name: test (${{ matrix.os }}, ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.10", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -e ".[dev]"
+      - run: pytest -q
+
+  power:
+    name: detection rate on synthetic models
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - name: Rejection rate against sample size (100 trials per cell)
+        shell: bash
+        run: |
+          echo "### Detection rate of the equality test (synthetic models)" >> "$GITHUB_STEP_SUMMARY"
+          python benchmarks/power.py --trials 100 | tee -a "$GITHUB_STEP_SUMMARY"
+
+  tokenizers:
+    name: real tokenizers
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - name: Load every built-in candidate and compare them on the probes
+        shell: bash
+        run: |
+          echo "### How the probes separate the built-in tokenizers" >> "$GITHUB_STEP_SUMMARY"
+          python benchmarks/tokenizer_matrix.py | tee -a "$GITHUB_STEP_SUMMARY"
+
+  nanoserve:
+    name: audit nanoserve serving real models
+    runs-on: ubuntu-latest
+    env:
+      URL_135M: http://127.0.0.1:8001/v1
+      URL_360M: http://127.0.0.1:8002/v1
+      NAME: SmolLM2-135M-Instruct
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install -e ".[dev]" "nanoserve @ git+https://github.com/lu666by/nanoserve"
+      - uses: actions/cache@v4
+        with:
+          path: models
+          key: models-smollm2-v1
+      - name: Download checkpoints
+        run: |
+          python - <<'PY'
+          from huggingface_hub import snapshot_download
+          for repo in ["HuggingFaceTB/SmolLM2-135M-Instruct", "HuggingFaceTB/SmolLM2-360M-Instruct"]:
+              snapshot_download(repo, local_dir=f"models/{repo.split('/')[1]}",
+                                allow_patterns=["*.json", "*.safetensors", "*.jinja", "*.txt"])
+          PY
+      - name: Start two servers that both claim to be SmolLM2-135M-Instruct
+        run: |
+          nohup nanoserve serve models/SmolLM2-135M-Instruct --port 8001 \
+            --served-model-name "$NAME" --seed 1 > honest.log 2>&1 &
+          nohup nanoserve serve models/SmolLM2-360M-Instruct --port 8002 \
+            --served-model-name "$NAME" --seed 2 > substituted.log 2>&1 &
+          for url in "$URL_135M" "$URL_360M"; do
+            for _ in $(seq 150); do curl -sf "$url/models" > /dev/null && break; sleep 2; done
+            curl -sf "$url/models"; echo
+          done
+      - name: Audit the honest endpoint (expect a clean report)
+        run: |
+          whichmodel audit --base-url "$URL_135M" --model "$NAME" \
+            --reference-url "$URL_135M" --claimed-tokenizer smollm2 --alpha 0.01 \
+            --levels 1 4 16 --perf-max-tokens 64 --out honest.md --json honest.json --strict
+      - name: Audit the substituted endpoint (expect the equality test to reject)
+        shell: bash
+        run: |
+          set +e
+          whichmodel audit --base-url "$URL_360M" --model "$NAME" \
+            --reference-url "$URL_135M" --claimed-tokenizer smollm2 \
+            --only tokenizer equality --out substituted.md --json substituted.json --strict
+          code=$?
+          set -e
+          echo "exit status $code"
+          test "$code" -eq 2
+          grep -q "DIFFERENT" substituted.md
+      - name: Reports
+        if: always()
+        shell: bash
+        run: |
+          for f in honest substituted; do
+            [ -f "$f.md" ] || continue
+            echo "<details><summary>$f endpoint</summary>" >> "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+            cat "$f.md" >> "$GITHUB_STEP_SUMMARY"
+            echo "</details>" >> "$GITHUB_STEP_SUMMARY"
+          done
+      - name: Server logs
+        if: failure()
+        run: tail -n 40 honest.log substituted.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: reports
+          path: |
+            honest.*
+            substituted.*

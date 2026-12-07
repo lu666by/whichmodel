@@ -1,0 +1,184 @@
+# whichmodel
+
+[![CI](https://github.com/lu666by/whichmodel/actions/workflows/ci.yml/badge.svg)](https://github.com/lu666by/whichmodel/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.10%E2%80%933.13-blue)
+![License](https://img.shields.io/badge/license-MIT-green)
+
+**English** | [简体中文](README.zh-CN.md)
+
+**Is that API serving the model it claims, and billing you for the tokens it
+actually generated?** whichmodel audits any OpenAI-compatible endpoint (a
+reseller, a gateway, a self-hosted server) and answers with evidence: a
+tokenizer fingerprint read off the bill, a statistical test of whether the
+endpoint samples like the real model, protocol and billing checks, and a
+latency profile.
+
+```bash
+pip install "whichmodel @ git+https://github.com/lu666by/whichmodel"
+
+export OPENAI_API_KEY=sk-...   # key for the endpoint under audit
+export REFERENCE_KEY=sk-...    # key for a source you trust
+whichmodel audit --base-url https://api.example.com/v1 --model gpt-4o-mini \
+    --claimed-tokenizer o200k \
+    --reference-url https://api.openai.com/v1 --reference-api-key-env REFERENCE_KEY \
+    --out report.md --strict
+```
+
+## What it checks
+
+| question | how | requests |
+|---|---|---:|
+| Which tokenizer is really behind the endpoint? | Bill 24 probe strings and compare the billed `prompt_tokens` with what each candidate tokenizer predicts. | 26 |
+| Does it sample like the claimed model? | A kernel two-sample test (MMD) against completions from a trusted reference, with an exact permutation p-value. | 2 × 250 |
+| Does it follow the API contract? | 10 targeted checks: `max_tokens`, usage arithmetic, SSE framing, `stream_options`, `stop`, `n`, `seed`, determinism, error format. | 17 |
+| Does it bill honestly? | Re-count the completion text with the claimed model's tokenizer. | 4 |
+| How does it hold up under load? | Time to first token, gaps between streamed chunks and throughput at increasing concurrency. | 44 |
+
+Run any subset with `--only` / `--skip`. With `--strict` the exit status is 2
+when a check fails, the equality test rejects, or the bill contradicts the
+claimed tokenizer, so an audit can gate a CI job or a purchasing decision.
+
+## Why
+
+Many applications reach their models through relays, aggregators and
+"OpenAI-compatible" resellers, and a self-hosted endpoint serves whatever
+checkpoint and quantization someone picked. A cheaper model behind an
+expensive name, a quantized checkpoint, an injected system prompt or an
+inflated bill are invisible in any single response, but they leave
+statistical traces across many. When Gao, Liang and Guestrin audited 31
+commercial endpoints serving Llama models in 2024, 11 of them sampled from a
+different distribution than Meta's reference weights. whichmodel turns that
+kind of audit into one command.
+
+## How it works
+
+The [method notes](docs/method.md) have the details and the derivations.
+
+### 1. A tokenizer fingerprint, read off the bill
+
+Every response reports `usage.prompt_tokens`: the provider counted your prompt
+with the tokenizer of the model it actually ran. Tokenizers disagree on many
+strings (how digits are grouped, how runs of spaces merge, how CJK text and
+emoji split), so a few probe strings pin the tokenizer family down.
+
+The chat template adds tokens of its own, which differ between providers. So
+each probe is measured **differentially**:
+
+```
+added(probe) = billed(base + "\n\n" + probe) − billed(base)
+```
+
+The template's overhead is the same in both requests and cancels; what is left
+is exactly the number of tokens the probe added, which every candidate
+tokenizer predicts for the same two strings. One request per probe, with
+`max_tokens=1`. Eight families are built in (OpenAI o200k and cl100k, Llama 3,
+Qwen, DeepSeek-V3, Gemma 3, Phi-4, SmolLM2), and `--candidate NAME=hf:org/repo`
+adds any tokenizer on the Hugging Face Hub.
+
+### 2. A model-equality test
+
+"Is this endpoint serving model X?" becomes a two-sample test. whichmodel
+samples completions of the same prompts from the endpoint and from a trusted
+source of X (the official API, or the weights run locally with
+[nanoserve](https://github.com/lu666by/nanoserve) via `--reference-local`),
+and compares them with the maximum mean discrepancy (MMD) under the Hamming
+kernel of Gao et al. (ICLR 2025):
+
+```
+k((i, x), (j, y)) = 1[i = j] · (1/L) · Σ_l 1[x_l = y_l]     (first L = 50 characters)
+```
+
+Completions are compared only within a prompt, character by character; no
+tokenizer is needed. The statistic is the average over prompts of the
+unbiased MMD² between the two sides, and its p-value comes from shuffling the
+endpoint/reference labels within each prompt, which is exact under the null
+hypothesis.
+
+How many samples are enough? [`benchmarks/power.py`](benchmarks/power.py)
+answers on synthetic models where the truth is known: the fraction of 100
+audits that reject at α = 0.05, with 25 prompts.
+
+| completions per prompt (per side) | same model | substituted model | temperature 0.7 vs 1.0 | temperature 0.9 vs 1.0 | logit noise σ = 1.0 | σ = 0.6 | σ = 0.3 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 5 (125) | 0.06 | 1.00 | 0.78 | 0.10 | 0.66 | 0.22 | 0.07 |
+| **10 (250), the default** | 0.05 | 1.00 | 0.99 | 0.12 | 0.98 | 0.57 | 0.13 |
+| 20 (500) | 0.09 | 1.00 | 1.00 | 0.25 | 1.00 | 0.89 | 0.33 |
+| 40 (1000) | 0.01 | 1.00 | 1.00 | 0.52 | 1.00 | 1.00 | 0.59 |
+
+The first column is the false-positive rate, which stays at α. A different
+model is caught with the fewest samples; subtle distortions (Gaussian noise on
+logits of standard deviation 2, a stand-in for quantization) need more.
+
+### 3. Conformance and billing checks
+
+Each check sends a few small requests and returns PASS, WARN, FAIL or INFO
+with the evidence it saw: `max_tokens` exceeded, `prompt + completion ≠ total`,
+a stream without `[DONE]` or without a first `role` delta, `stop` sequences
+leaking into the output, `n` ignored, errors that are not `4xx {"error": …}`,
+non-deterministic greedy decoding, an ignored `seed`, and completion tokens
+billed beyond what the claimed tokenizer counts in the text (more than 10%
+plus two tokens per response).
+
+### 4. Latency under concurrency
+
+Streams completions at several concurrency levels and reports TTFT, the gaps
+between streamed chunks, per-request and aggregate throughput, and characters
+per chunk. Chunks that regularly carry several tokens point at server-side
+buffering or speculative decoding; TTFT that grows with concurrency while
+per-request speed stays flat points at queueing rather than batching.
+
+## A real audit
+
+Every CI run audits [nanoserve](https://github.com/lu666by/nanoserve) serving
+real checkpoints on a CPU runner: once honestly (SmolLM2-135M-Instruct), and
+once with SmolLM2-360M-Instruct served under the 135M model's name. The
+reports are in the summary of each
+[CI run](https://github.com/lu666by/whichmodel/actions/workflows/ci.yml).
+Both models share a tokenizer, so the fingerprint is the same for both; the
+equality test is what tells them apart.
+
+## Limitations
+
+* **The fingerprint names a tokenizer family, not a model.** Qwen2.5-7B and
+  Qwen2.5-72B share a tokenizer, as do all SmolLM2 sizes. The equality test is
+  what separates models of one family.
+* **"Different" says that, not why.** Another model, a quantized one, an
+  injected system prompt and other default sampling settings all change the
+  distribution. The per-prompt breakdown, the repeated-completion note and
+  the other sections help narrow it down.
+* **"No evidence of a difference" is not proof of equality.** Small
+  distortions need more samples (see the table); raise `--samples-per-prompt`
+  for a stricter audit.
+* **A provider that recognises an audit can route it to the real model.** The
+  built-in prompts are public: pass your own with `--prompts`, and spread
+  audits over time. Cai et al. (2025) discuss such attacks and argue that only
+  hardware attestation closes them fully.
+* **Hidden reasoning tokens can't be counted from outside**, so the billing
+  check covers visible text only.
+
+## Development
+
+```bash
+pip install -e ".[dev]"
+pytest
+```
+
+The tests run against a fake OpenAI server ([`tests/fake_api.py`](tests/fake_api.py))
+whose flags switch on specific faults (a substituted model, noisy logits,
+ignored `max_tokens`, a stream without `[DONE]`, overbilling, ...), so every
+check is tested both ways. CI runs them on Linux, Windows and macOS, loads
+every built-in tokenizer, and audits nanoserve as above.
+
+## References
+
+* I. Gao, P. Liang, C. Guestrin. [Model Equality Testing: Which Model Is This
+  API Serving?](https://arxiv.org/abs/2410.20247) ICLR 2025.
+* W. Cai, T. Shi, X. Zhao, D. Song. [Are You Getting What You Pay For?
+  Auditing Model Substitution in LLM APIs](https://arxiv.org/abs/2504.04715).
+  2025.
+* A. Gretton, K. Borgwardt, M. Rasch, B. Schölkopf, A. Smola. A Kernel
+  Two-Sample Test. JMLR 13, 2012.
+
+## License
+
+MIT

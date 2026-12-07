@@ -1,0 +1,59 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "whichmodel"
+version = "0.1.0"
+description = "Audit an OpenAI-compatible LLM API: is it serving the model it claims, billing honestly, and following the protocol?"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Boyu Lu" }]
+requires-python = ">=3.10"
+keywords = ["llm", "audit", "openai", "api", "model-substitution", "mmd", "tokenizer", "benchmark"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Software Development :: Testing",
+]
+dependencies = [
+    "httpx>=0.25",
+    "numpy>=1.24",
+    "tokenizers>=0.15",
+    "huggingface_hub>=0.20",
+    "tiktoken>=0.6",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "aiohttp>=3.9", "ruff>=0.6", "mypy>=1.10"]
+
+[project.scripts]
+whichmodel = "whichmodel.__main__:main"
+
+[project.urls]
+Homepage = "https://github.com/lu666by/whichmodel"
+Issues = "https://github.com/lu666by/whichmodel/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/whichmodel"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true
+warn_unused_ignores = true

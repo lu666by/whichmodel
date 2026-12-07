@@ -1,0 +1,107 @@
+"""Latency and throughput under increasing concurrency.
+
+Streams completions at several concurrency levels and reports time to first
+token (TTFT), the gaps between streamed chunks (inter-chunk latency, ICL),
+per-request and aggregate output speed, and how much text each chunk
+carries.  Chunks that regularly carry several tokens point at server-side
+buffering or speculative decoding; TTFT that grows with concurrency while
+per-request speed stays flat points at queueing rather than batching.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import statistics
+import time
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from .client import Client, Completion
+
+PROMPT = [
+    {
+        "role": "user",
+        "content": "Explain how a refrigerator works, step by step, in about 200 words.",
+    }
+]
+
+
+def percentiles(values: Sequence[float]) -> dict[str, float]:
+    if not values:
+        return {}
+    data = sorted(values)
+
+    def at(q: float) -> float:
+        i = min(len(data) - 1, max(0, round(q * (len(data) - 1))))
+        return data[i]
+
+    return {"p50": at(0.5), "p90": at(0.9), "p99": at(0.99), "mean": statistics.fmean(data)}
+
+
+@dataclass
+class LevelResult:
+    concurrency: int
+    requests: int
+    wall: float
+    ttft: dict[str, float]
+    inter_chunk: dict[str, float]
+    tokens_per_request_per_s: dict[str, float]
+    aggregate_tokens_per_s: float
+    chars_per_chunk: float
+    failures: int
+
+
+def summarize(
+    concurrency: int, outs: Sequence[Completion], wall: float, failures: int
+) -> LevelResult:
+    ttfts = [o.ttft for o in outs if o.ttft is not None]
+    gaps = [b - a for o in outs for a, b in zip(o.chunk_times, o.chunk_times[1:], strict=False)]
+    speeds, tokens = [], 0
+    for o in outs:
+        n = o.completion_tokens if o.completion_tokens is not None else len(o.chunk_texts)
+        tokens += n
+        if o.ttft is not None and o.latency > o.ttft and n > 1:
+            speeds.append((n - 1) / (o.latency - o.ttft))
+    chunks = sum(len(o.chunk_texts) for o in outs)
+    chars = sum(len(o.text) for o in outs)
+    return LevelResult(
+        concurrency=concurrency,
+        requests=len(outs),
+        wall=wall,
+        ttft=percentiles(ttfts),
+        inter_chunk=percentiles(gaps),
+        tokens_per_request_per_s=percentiles(speeds),
+        aggregate_tokens_per_s=tokens / wall if wall > 0 else 0.0,
+        chars_per_chunk=chars / chunks if chunks else 0.0,
+        failures=failures,
+    )
+
+
+async def profile(
+    client: Client,
+    levels: Sequence[int] = (1, 4, 16),
+    *,
+    requests_per_level: int | None = None,
+    max_tokens: int = 128,
+) -> list[LevelResult]:
+    results = []
+    for level in levels:
+        n = requests_per_level or max(level * 2, 4)
+        gate = asyncio.Semaphore(level)
+
+        async def one(gate: asyncio.Semaphore = gate) -> Completion:
+            async with gate:
+                return await client.chat(
+                    PROMPT,
+                    stream=True,
+                    max_tokens=max_tokens,
+                    temperature=0.7,
+                    stream_options={"include_usage": True},
+                )
+
+        start = time.perf_counter()
+        outcomes = await asyncio.gather(*(one() for _ in range(n)), return_exceptions=True)
+        wall = time.perf_counter() - start
+        outs = [o for o in outcomes if isinstance(o, Completion)]
+        results.append(summarize(level, outs, wall, len(outcomes) - len(outs)))
+    return results
