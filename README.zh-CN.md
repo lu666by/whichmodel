@@ -1,6 +1,7 @@
 # whichmodel
 
 [![CI](https://github.com/lu666by/whichmodel/actions/workflows/ci.yml/badge.svg)](https://github.com/lu666by/whichmodel/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/whichmodel)](https://pypi.org/project/whichmodel/)
 ![Python](https://img.shields.io/badge/python-3.10%E2%80%933.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
@@ -9,7 +10,7 @@
 **这个 API 背后跑的真是它声称的模型吗？按 token 计费的账单是实打实的吗？** whichmodel 可以审计任何 OpenAI 兼容的接口（中转站、网关、自建服务），给出的是证据而不是感觉：从账单里读出分词器指纹，用统计检验判断它的输出分布是否与真模型一致，检查协议实现和计费，再测一遍并发下的延迟。
 
 ```bash
-pip install "whichmodel @ git+https://github.com/lu666by/whichmodel"
+pip install whichmodel
 
 export OPENAI_API_KEY=sk-...   # 被审计接口的 key
 export REFERENCE_KEY=sk-...    # 可信来源的 key

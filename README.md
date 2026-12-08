@@ -1,6 +1,7 @@
 # whichmodel
 
 [![CI](https://github.com/lu666by/whichmodel/actions/workflows/ci.yml/badge.svg)](https://github.com/lu666by/whichmodel/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/whichmodel)](https://pypi.org/project/whichmodel/)
 ![Python](https://img.shields.io/badge/python-3.10%E2%80%933.13-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
@@ -14,7 +15,7 @@ endpoint samples like the real model, protocol and billing checks, and a
 latency profile.
 
 ```bash
-pip install "whichmodel @ git+https://github.com/lu666by/whichmodel"
+pip install whichmodel
 
 export OPENAI_API_KEY=sk-...   # key for the endpoint under audit
 export REFERENCE_KEY=sk-...    # key for a source you trust
