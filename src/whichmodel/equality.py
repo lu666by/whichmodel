@@ -220,6 +220,24 @@ def chat_messages(prompt: str) -> list[dict[str, str]]:
     return [{"role": "user", "content": f"Continue this text:\n\n{prompt}"}]
 
 
+def generated(text: str, reasoning: str = "") -> str:
+    """What the model sampled, in order: its reasoning first, then the answer.
+
+    A reasoning model's first tokens are its reasoning, so that is where two
+    samples are compared.  Endpoints disagree on where to put it -- in a
+    separate ``reasoning_content`` field, or inline in the answer after a
+    ``<think>`` tag -- so both forms are reduced to the same string.
+    """
+    if text.startswith("<think>"):
+        thought, tag, answer = text[len("<think>") :].partition("</think>")
+        if not tag:
+            return thought.strip()
+        text, reasoning = answer, thought
+    if reasoning.strip():
+        return reasoning.strip() + "\n\n" + text.lstrip()
+    return text
+
+
 async def collect(
     client: Client,
     *,
@@ -238,6 +256,6 @@ async def collect(
         out = await client.chat(
             chat_messages(prompt), max_tokens=max_tokens, temperature=temperature, **(extra or {})
         )
-        return Sample(i, out.text)
+        return Sample(i, generated(out.text, out.reasoning))
 
     return list(await asyncio.gather(*(one(i, p) for i, p in jobs)))

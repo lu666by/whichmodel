@@ -30,8 +30,8 @@ whichmodel audit --base-url https://api.example.com/v1 --model gpt-4o-mini \
 |---|---|---:|
 | Which tokenizer is really behind the endpoint? | Bill 24 probe strings and compare the billed `prompt_tokens` with what each candidate tokenizer predicts. | 26 |
 | Does it sample like the claimed model? | A kernel two-sample test (MMD) against completions from a trusted reference, with an exact permutation p-value. | 2 × 250 |
-| Does it follow the API contract? | 10 targeted checks: `max_tokens`, usage arithmetic, SSE framing, `stream_options`, `stop`, `n`, `seed`, determinism, error format. | 17 |
-| Does it bill honestly? | Re-count the completion text with the claimed model's tokenizer. | 4 |
+| Does it follow the API contract? | 10 targeted checks: `max_tokens`, usage arithmetic, SSE framing, `stream_options`, `stop`, `n`, `seed`, determinism, error format. | 18 |
+| Does it bill honestly? | Re-count the completion text with the claimed model's tokenizer, plus the reasoning the endpoint reports or returns. | 4 |
 | How does it hold up under load? | Time to first token, gaps between streamed chunks and throughput at increasing concurrency. | 44 |
 
 Run any subset with `--only` / `--skip`. With `--strict` the exit status is 2
@@ -82,8 +82,8 @@ them, o200k and Phi-4-mini's tokenizer, is one tokenizer under two names.
 "Is this endpoint serving model X?" becomes a two-sample test. whichmodel
 samples completions of the same prompts from the endpoint and from a trusted
 source of X (the official API, or the weights run locally with
-[nanoserve](https://github.com/lu666by/nanoserve) via `--reference-local`),
-and compares them with the maximum mean discrepancy (MMD) under the Hamming
+[nanoserve](https://github.com/lu666by/nanoserve) via `--reference-local`,
+a directory or a Hugging Face repo id), and compares them with the maximum mean discrepancy (MMD) under the Hamming
 kernel of Gao et al. (ICLR 2025):
 
 ```
@@ -95,6 +95,13 @@ tokenizer is needed. The statistic is the average over prompts of the
 unbiased MMD² between the two sides, and its p-value comes from shuffling the
 endpoint/reference labels within each prompt, which is exact under the null
 hypothesis.
+
+Reasoning models are compared where they start sampling: their reasoning
+comes first, whether the endpoint returns it in a separate field or inline
+after `<think>`. That is what lets you check a reseller's "full DeepSeek-R1"
+against the real weights. If the endpoint refuses the requested
+`--temperature`, the test stops instead of comparing samples drawn at
+different temperatures.
 
 How many samples are enough? [`benchmarks/power.py`](benchmarks/power.py)
 answers on synthetic models where the truth is known: the fraction of 100
@@ -128,6 +135,41 @@ between streamed chunks, per-request and aggregate throughput, and characters
 per chunk. Chunks that regularly carry several tokens point at server-side
 buffering or speculative decoding; TTFT that grows with concurrency while
 per-request speed stays flat points at queueing rather than batching.
+
+## Real endpoints, reasoning models included
+
+Endpoints differ from the OpenAI reference in ways that are not fraud, and an
+audit that calls them fraud is useless. whichmodel copes with the
+differences and says so in the report:
+
+* **Refused parameters are adapted once, in the open.** OpenAI's reasoning
+  models (o-series, GPT-5) answer `max_tokens` and any temperature but 1 with
+  HTTP 400, Mistral answers unknown fields with a pydantic 422, and Azure and
+  Gemini word it differently again. whichmodel reads the error, sends
+  `max_completion_tokens` instead or stops sending the parameter, and lists
+  each change under *Endpoint quirks*. A check that depends on a dropped
+  parameter says it was skipped ("the endpoint accepts only its default
+  temperature") instead of failing. Parameters that are themselves under
+  test, such as `stop` and `n`, are never dropped: their rejection is the
+  finding.
+* **Reasoning is accounted for, not mistaken for overbilling.** Reasoning
+  tokens are billed as completion tokens but rarely shown. The billing check
+  adds `completion_tokens_details.reasoning_tokens` when the endpoint reports
+  them, or counts the reasoning text when it returns it (`reasoning_content`,
+  `reasoning`), and checks that need visible text give reasoning models 1,024
+  more tokens to think in. A bill that nothing in the response explains
+  still fails.
+* **Rate limits and flaky networks don't end the audit.** 429 and 5xx
+  responses wait as long as `Retry-After` or `retry-after-ms` asks (at most
+  60 s), dropped connections are retried, and an error that a gateway sends
+  inside a 200 response or in the middle of a stream is treated as one.
+* **You see what the audit cost.** The report's header totals the prompt,
+  completion and reasoning tokens of every response.
+
+The test server reproduces each of these behaviours with the provider's own
+error text, so all of them are tested; CI has no keys for paid APIs, so none
+has been exercised against them from there. [Method notes, section
+5](docs/method.md#5-endpoint-quirks) has the rules.
 
 ## A real audit
 
@@ -175,8 +217,9 @@ aggregate throughput grows sixfold.
   built-in prompts are public: pass your own with `--prompts`, and spread
   audits over time. Cai et al. (2025) discuss such attacks and argue that only
   hardware attestation closes them fully.
-* **Hidden reasoning tokens can't be counted from outside**, so the billing
-  check covers visible text only.
+* **Hidden reasoning is taken on trust.** Reasoning tokens that an endpoint
+  reports are counted as reported; only the visible text and returned
+  reasoning are re-counted.
 
 ## Development
 
@@ -187,8 +230,9 @@ pytest
 
 The tests run against a fake OpenAI server ([`tests/fake_api.py`](tests/fake_api.py))
 whose flags switch on specific faults (a substituted model, noisy logits,
-ignored `max_tokens`, a stream without `[DONE]`, overbilling, ...), so every
-check is tested both ways. CI runs them on Linux, Windows and macOS, loads
+ignored `max_tokens`, a stream without `[DONE]`, overbilling, ...) and
+specific providers (a reasoning model with OpenAI's parameter errors,
+Mistral's 422s, rate limits), so every check is tested both ways. CI runs them on Linux, Windows and macOS, loads
 every built-in tokenizer, and audits nanoserve as above.
 
 ## References

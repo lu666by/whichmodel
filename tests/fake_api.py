@@ -54,6 +54,17 @@ class Behaviour:
     ttft: float = 0.0  # seconds before the first chunk
     chunk_delay: float = 0.0  # seconds between chunks
     tokens_per_chunk: int = 1
+    # A reasoning model: it thinks this many tokens before answering, billed as
+    # completion tokens and counted against the token budget.
+    reasoning_tokens: int = 0
+    report_reasoning: bool = True  # in usage.completion_tokens_details.reasoning_tokens
+    return_reasoning: bool = False  # the reasoning text, as reasoning_content
+    # Real APIs' parameter errors, word for word.
+    reasoning_params: bool = False  # OpenAI o-series: no max_tokens, temperature 1 only
+    no_stop: bool = False  # o3 / o4-mini: no stop sequences
+    extra_forbidden: tuple[str, ...] = ()  # Mistral: unknown fields are a 422
+    rate_limited: int = 0  # answer the first N chat requests with 429
+    retry_after_ms: int = 150
 
 
 @dataclass
@@ -162,15 +173,75 @@ class FakeServer:
             {"error": {"message": message, "type": "invalid_request_error"}}, status=status
         )
 
+    def refuse(self, body: dict[str, Any]) -> web.Response | None:
+        """The parameter errors of real APIs, word for word."""
+        b = self.model.behaviour
+
+        def openai(message: str, param: str, code: str) -> web.Response:
+            error = {"message": message, "type": "invalid_request_error", "param": param}
+            return web.json_response({"error": error | {"code": code}}, status=400)
+
+        extra = [key for key in body if key in b.extra_forbidden]
+        if extra:
+            detail = [
+                {
+                    "type": "extra_forbidden",
+                    "loc": ["body", key],
+                    "msg": "Extra inputs are not permitted",
+                    "input": body[key],
+                }
+                for key in extra
+            ]
+            return web.json_response(
+                {
+                    "object": "error",
+                    "message": {"detail": detail},
+                    "type": "invalid_request_error",
+                    "param": None,
+                    "code": None,
+                },
+                status=422,
+            )
+        if b.reasoning_params and "max_tokens" in body:
+            return openai(
+                "Unsupported parameter: 'max_tokens' is not supported with this model. "
+                "Use 'max_completion_tokens' instead.",
+                "max_tokens",
+                "unsupported_parameter",
+            )
+        if b.reasoning_params and body.get("temperature", 1) != 1:
+            return openai(
+                f"Unsupported value: 'temperature' does not support {body['temperature']} "
+                "with this model. Only the default (1) value is supported.",
+                "temperature",
+                "unsupported_value",
+            )
+        if b.no_stop and "stop" in body:
+            return openai(
+                "Unsupported parameter: 'stop' is not supported with this model.",
+                "stop",
+                "unsupported_parameter",
+            )
+        return None
+
     async def chat(self, request: web.Request) -> web.StreamResponse:
         self.requests += 1
         b = self.model.behaviour
+        if self.requests <= b.rate_limited:
+            return web.json_response(
+                {"error": {"message": "Rate limit reached", "type": "requests"}},
+                status=429,
+                headers={"retry-after-ms": str(b.retry_after_ms), "retry-after": "5"},
+            )
         try:
             body = await request.json()
         except json.JSONDecodeError:
             return self.error(400, "invalid JSON")
+        refusal = self.refuse(body)
+        if refusal is not None:
+            return refusal
         messages = body.get("messages")
-        max_tokens = body.get("max_tokens", 64)
+        max_tokens = body.get("max_completion_tokens", body.get("max_tokens", 64))
         if not isinstance(messages, list) or not isinstance(max_tokens, int) or max_tokens < 1:
             return self.error(400, "bad request")
         temperature = float(body.get("temperature", 1.0))
@@ -186,25 +257,41 @@ class FakeServer:
         limit = max_tokens * 3 if b.ignore_max_tokens else max_tokens
         choices = []
         for i in range(n):
-            words, stopped = self.model.generate(prompt, temperature, limit, rng)
+            thought: list[int] = []
+            if b.reasoning_tokens:
+                words, _ = self.model.generate(f"think|{prompt}", 1.0, b.reasoning_tokens, rng)
+                thought = self.tok.encode(" ".join(words), add_special_tokens=False).ids
+                thought = thought[: min(b.reasoning_tokens, limit)]
+            room = limit - len(thought)
+            words, stopped = self.model.generate(prompt, temperature, room, rng)
             ids = self.tok.encode(" ".join(words), add_special_tokens=False).ids
             reason = "stop" if stopped else "length"
-            if len(ids) > limit:
-                ids, reason = ids[:limit], "length"
+            if len(ids) > room:
+                ids, reason = ids[:room], "length"
             text = self.tok.decode(ids)
             for s in [] if b.ignore_stop else (body.get("stop") or []):
                 if s in text:
                     text, reason = text[: text.index(s)], "stop"
                     ids = self.tok.encode(text, add_special_tokens=False).ids
-            choices.append((i, ids, text, reason))
+            choices.append((i, ids, text, reason, thought))
         prompt_tokens = len(self.tok.encode(self.render(messages), add_special_tokens=False).ids)
         completion = sum(len(c[1]) for c in choices)
-        billed = round(completion * b.overbill)
-        usage = {
+        reasoning = sum(len(c[4]) for c in choices)
+        billed = round(completion * b.overbill) + reasoning
+        usage: dict[str, Any] = {
             "prompt_tokens": prompt_tokens,
             "completion_tokens": billed,
             "total_tokens": prompt_tokens + billed + (1 if b.bad_total else 0),
         }
+        if b.reasoning_tokens and b.report_reasoning:
+            usage["completion_tokens_details"] = {"reasoning_tokens": reasoning}
+
+        def message(text: str, thought: list[int]) -> dict[str, Any]:
+            out = {"role": "assistant", "content": text}
+            if b.return_reasoning and thought:
+                out["reasoning_content"] = self.tok.decode(thought)
+            return out
+
         self._counter += 1
         cid = f"chatcmpl-{self._counter}"
         if not body.get("stream"):
@@ -214,12 +301,8 @@ class FakeServer:
                 "created": int(time.time()),
                 "model": self.name,
                 "choices": [
-                    {
-                        "index": i,
-                        "message": {"role": "assistant", "content": text},
-                        "finish_reason": reason,
-                    }
-                    for i, _, text, reason in choices
+                    {"index": i, "message": message(text, thought), "finish_reason": reason}
+                    for i, _, text, reason, thought in choices
                 ],
             }
             if not b.no_usage:
@@ -242,15 +325,19 @@ class FakeServer:
             }
 
         await asyncio.sleep(b.ttft)
-        for i, ids, _, reason in choices:
+        for i, ids, _, reason, thought in choices:
             if not b.no_role:
                 await send(chunk(i, {"role": "assistant", "content": ""}, None))
-            prev = ""
-            for k in range(0, len(ids), b.tokens_per_chunk):
-                text = self.tok.decode(ids[: k + b.tokens_per_chunk])
-                await send(chunk(i, {"content": text[len(prev) :]}, None))
-                prev = text
-                await asyncio.sleep(b.chunk_delay)
+            streams = [("content", ids)]
+            if b.return_reasoning:
+                streams.insert(0, ("reasoning_content", thought))
+            for key, tokens in streams:
+                prev = ""
+                for k in range(0, len(tokens), b.tokens_per_chunk):
+                    text = self.tok.decode(tokens[: k + b.tokens_per_chunk])
+                    await send(chunk(i, {key: text[len(prev) :]}, None))
+                    prev = text
+                    await asyncio.sleep(b.chunk_delay)
             await send(chunk(i, {}, reason))
         if (body.get("stream_options") or {}).get("include_usage") and not b.no_usage:
             await send(

@@ -27,6 +27,9 @@ class Report:
     checks: list[CheckResult] | None = None
     perf: list[LevelResult] | None = None
     requests_sent: int = 0
+    tokens_used: dict[str, int] | None = None
+    # parameter -> what the client changed because the endpoint refused it
+    adaptations: dict[str, str] | None = None
 
     def to_json(self) -> str:
         def default(obj: Any) -> Any:
@@ -55,9 +58,11 @@ class Report:
             f"# whichmodel audit: `{self.model}`",
             "",
             f"Endpoint: `{self.base_url}`  ",
-            f"Requests sent: {self.requests_sent}",
+            f"Requests sent: {self.requests_sent}{self._tokens_note()}",
             "",
         ]
+        if self.adaptations:
+            lines += self._adaptations_section()
         if self.fingerprint is not None:
             lines += self._tokenizer_section()
         if self.equality is not None:
@@ -67,6 +72,26 @@ class Report:
         if self.perf is not None:
             lines += self._perf_section()
         return "\n".join(lines).rstrip() + "\n"
+
+    def _tokens_note(self) -> str:
+        used = self.tokens_used
+        if not used or not used.get("responses"):
+            return ""
+        note = f" ({used['prompt']:,} prompt and {used['completion']:,} completion tokens"
+        if used.get("reasoning"):
+            note += f", {used['reasoning']:,} of them reasoning"
+        return note + ")"
+
+    def _adaptations_section(self) -> list[str]:
+        lines = [
+            "## Endpoint quirks",
+            "",
+            "The endpoint refused some standard parameters. whichmodel changed its requests "
+            "and carried on; checks that depend on a changed parameter say so.",
+            "",
+        ]
+        lines += [f"- `{param}`: {what}" for param, what in (self.adaptations or {}).items()]
+        return [*lines, ""]
 
     def _tokenizer_section(self) -> list[str]:
         fp = self.fingerprint

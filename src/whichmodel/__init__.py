@@ -13,7 +13,7 @@ from .fingerprint import PROBES, Fingerprint, Match, measure, score
 from .perf import profile
 from .report import Report
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "PROBES",

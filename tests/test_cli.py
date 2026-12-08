@@ -83,6 +83,49 @@ def test_clean_audit_exits_zero(serve, tokenizer_file, tmp_path):
     assert code == 0
 
 
+def test_a_reasoning_model_audits_clean(serve, tokenizer_file, tmp_path):
+    server = serve(reasoning_tokens=12, reasoning_params=True)
+    out, js = tmp_path / "r.md", tmp_path / "r.json"
+    code = cli.main(
+        [
+            "audit",
+            "--base-url",
+            server.url,
+            "--model",
+            "fake-model",
+            "--candidate",
+            f"fake-bpe=file:{tokenizer_file}",
+            "--claimed-tokenizer",
+            f"file:{tokenizer_file}",
+            "--levels",
+            "1",
+            "--perf-max-tokens",
+            "24",
+            "--out",
+            str(out),
+            "--json",
+            str(js),
+            "--strict",
+        ]
+    )
+    assert code == 0
+    report = out.read_text(encoding="utf-8")
+    assert "## Endpoint quirks" in report and "`max_completion_tokens`" in report
+    assert "matches **fake-bpe** on all" in report
+    data = json.loads(js.read_text(encoding="utf-8"))
+    assert set(data["adaptations"]) == {"max_tokens", "temperature"}
+    assert data["tokens_used"]["reasoning"] > 0
+
+
+def test_equality_refuses_a_temperature_the_endpoint_ignores(serve, tmp_path):
+    server = serve(reasoning_tokens=4, reasoning_params=True)
+    args = ["audit", "--base-url", server.url, "--model", "fake-model", "--only", "equality"]
+    args += ["--reference-url", server.url, "--samples-per-prompt", "2"]
+    with pytest.raises(SystemExit, match="rerun with --temperature 1"):
+        cli.main([*args, "--temperature", "0.7", "--out", str(tmp_path / "r.md")])
+    assert cli.main([*args, "--out", str(tmp_path / "r.md")]) == 0
+
+
 def test_custom_prompts(serve, tmp_path):
     server = serve()
     prompts = tmp_path / "prompts.json"

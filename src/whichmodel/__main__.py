@@ -11,14 +11,15 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import os
 import sys
 from pathlib import Path
 
-from .client import Client
+from .client import APIError, Client
 from .conformance import Context, run_checks
-from .equality import PROMPTS, Sample, chat_messages, collect, mmd_test
+from .equality import PROMPTS, Sample, chat_messages, collect, generated, mmd_test
 from .fingerprint import KNOWN_TOKENIZERS, load_candidates, load_counter, measure, score
 from .perf import profile
 from .report import Report
@@ -77,7 +78,22 @@ def local_reference(
         for i in range(len(conversations))
     ]
     outs = llm.chat(conversations, params)
-    return [Sample(i // per_prompt, o.text) for i, o in enumerate(outs)]
+    return [Sample(i // per_prompt, generated(o.text)) for i, o in enumerate(outs)]
+
+
+async def require_temperature(
+    client: Client, temperature: float, messages: list[dict[str, str]]
+) -> None:
+    """Refuse to compare samples drawn at a temperature the endpoint ignores."""
+    if "temperature" not in client.dropped:
+        with contextlib.suppress(APIError):  # collecting samples will report it
+            await client.chat(messages, max_tokens=1, temperature=temperature)
+    if "temperature" in client.dropped and temperature != 1.0:
+        raise SystemExit(
+            f"the endpoint refuses --temperature {temperature} and samples at its default, "
+            "so its samples would not be comparable with the reference: "
+            "rerun with --temperature 1"
+        )
 
 
 async def run(args: argparse.Namespace) -> Report:
@@ -110,6 +126,7 @@ async def run(args: argparse.Namespace) -> Report:
             print("conformance checks: done", file=sys.stderr)
         if "equality" in sections and (args.reference_url or args.reference_local):
             prompts = load_prompts(args.prompts) if args.prompts else PROMPTS
+            await require_temperature(client, args.temperature, chat_messages(prompts[0]))
             audit = await collect(
                 client,
                 prompts=prompts,
@@ -139,6 +156,7 @@ async def run(args: argparse.Namespace) -> Report:
                     ref_key,
                     max_concurrency=args.concurrency,
                 ) as ref:
+                    await require_temperature(ref, args.temperature, chat_messages(prompts[0]))
                     reference = await collect(
                         ref,
                         prompts=prompts,
@@ -158,6 +176,8 @@ async def run(args: argparse.Namespace) -> Report:
             report.perf = await profile(client, args.levels, max_tokens=args.perf_max_tokens)
             print("latency profile: done", file=sys.stderr)
         report.requests_sent = client.requests_sent
+        report.tokens_used = dict(client.tokens_used)
+        report.adaptations = dict(client.adaptations)
     return report
 
 
@@ -206,7 +226,9 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--reference-model", help="model name at the reference endpoint")
     a.add_argument("--reference-api-key-env", help="environment variable with the reference key")
     a.add_argument(
-        "--reference-local", help="sample the reference from local weights (needs nanoserve)"
+        "--reference-local",
+        help="sample the reference from local weights: a directory or a Hugging Face repo id "
+        "(needs nanoserve)",
     )
     a.add_argument(
         "--prompts",

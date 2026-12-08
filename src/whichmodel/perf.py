@@ -6,6 +6,9 @@ per-request and aggregate output speed, and how much text each chunk
 carries.  Chunks that regularly carry several tokens point at server-side
 buffering or speculative decoding; TTFT that grows with concurrency while
 per-request speed stays flat points at queueing rather than batching.
+
+For a reasoning model, TTFT includes the time spent thinking, and
+per-request speed counts only the visible answer streamed after it.
 """
 
 from __future__ import annotations
@@ -60,8 +63,16 @@ def summarize(
     for o in outs:
         n = o.completion_tokens if o.completion_tokens is not None else len(o.chunk_texts)
         tokens += n
-        if o.ttft is not None and o.latency > o.ttft and n > 1:
-            speeds.append((n - 1) / (o.latency - o.ttft))
+        # Reasoning happens before the first visible token: per-request speed
+        # counts only the answer, streamed after it.
+        if o.reasoning_tokens:
+            visible = n - o.reasoning_tokens
+        elif o.reasoning:
+            visible = len(o.chunk_texts)
+        else:
+            visible = n
+        if o.ttft is not None and o.latency > o.ttft and visible > 1:
+            speeds.append((visible - 1) / (o.latency - o.ttft))
     chunks = sum(len(o.chunk_texts) for o in outs)
     chars = sum(len(o.text) for o in outs)
     return LevelResult(

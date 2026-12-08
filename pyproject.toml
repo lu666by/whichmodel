@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "whichmodel"
-version = "0.1.0"
+version = "0.2.0"
 description = "Audit an OpenAI-compatible LLM API: is it serving the model it claims, billing honestly, and following the protocol?"
 readme = "README.md"
 license = "MIT"
