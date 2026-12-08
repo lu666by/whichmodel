@@ -71,9 +71,11 @@ added(probe) = billed(base + "\n\n" + probe) − billed(base)
 The template's overhead is the same in both requests and cancels; what is left
 is exactly the number of tokens the probe added, which every candidate
 tokenizer predicts for the same two strings. One request per probe, with
-`max_tokens=1`. Eight families are built in (OpenAI o200k and cl100k, Llama 3,
-Qwen, DeepSeek-V3, Gemma 3, Phi-4, SmolLM2), and `--candidate NAME=hf:org/repo`
-adds any tokenizer on the Hugging Face Hub.
+`max_tokens=1`. Seven families are built in (OpenAI o200k and cl100k, Llama 3,
+Qwen, DeepSeek-V3, Gemma 3, SmolLM2), and `--candidate NAME=hf:org/repo` adds
+any tokenizer on the Hugging Face Hub. Every pair of built-in tokenizers
+disagrees on at least 9 of the 24 probes; the one pair that agreed on all of
+them, o200k and Phi-4-mini's tokenizer, is one tokenizer under two names.
 
 ### 2. A model-equality test
 

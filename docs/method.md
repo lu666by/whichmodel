@@ -39,8 +39,30 @@ Chinese, Japanese, Korean, Russian, Arabic and Hindi, emoji with modifiers and
 ZWJ sequences, accented Latin, a long repeated character, camelCase
 identifiers, math symbols, hex strings and Markdown. A candidate matches when
 it predicts every probe exactly; candidates are ranked by exact matches, then
-by total absolute error. The CI job `real tokenizers` loads all built-in
-candidates and prints, for each pair, on how many probes they disagree.
+by total absolute error.
+
+The CI job `real tokenizers` ([`benchmarks/tokenizer_matrix.py`](../benchmarks/tokenizer_matrix.py))
+loads every built-in candidate and counts the tokens each probe adds:
+
+| probe | o200k | cl100k | Llama 3 | Qwen | DeepSeek-V3 | Gemma 3 | SmolLM2 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 50 digits | 17 | 17 | 17 | 50 | 17 | 51 | 51 |
+| runs of spaces | 5 | 5 | 5 | 5 | 5 | 6 | 7 |
+| Python snippet | 25 | 25 | 25 | 28 | 26 | 32 | 33 |
+| URL | 21 | 21 | 21 | 21 | 23 | 27 | 29 |
+| Chinese sentence | 21 | 40 | 23 | 18 | 16 | 18 | 58 |
+| Korean sentence | 11 | 24 | 11 | 13 | 17 | 11 | 48 |
+| Hindi sentence | 11 | 40 | 18 | 38 | 20 | 10 | 49 |
+| emoji | 24 | 33 | 31 | 19 | 23 | 15 | 37 |
+| camelCase identifiers | 10 | 7 | 7 | 7 | 10 | 8 | 14 |
+| hex strings | 33 | 32 | 32 | 44 | 35 | 47 | 49 |
+
+(10 of the 24 probes.) Digits alone split the families in two: Qwen, Gemma
+and SmolLM2 tokenize digit by digit, the others in groups of up to three.
+Every pair of built-in tokenizers disagrees on at least 9 probes; the closest
+pairs are o200k against Llama 3 (9) and Llama 3 against cl100k (10). The first
+run of this job also found a pair that agreed on all 24: Phi-4-mini's
+tokenizer and o200k, which are the same tokenizer, now listed as one entry.
 
 **What can go wrong.** A provider that trims whitespace from messages, adds
 content-dependent text, or bills in rounded units breaks the cancellation;

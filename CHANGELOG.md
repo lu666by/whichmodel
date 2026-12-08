@@ -7,7 +7,7 @@ First release.
 * `whichmodel audit`: tokenizer fingerprint, model-equality test, API
   conformance and billing checks, latency profile; Markdown and JSON reports;
   `--strict` exit status for CI.
-* Tokenizer fingerprinting by differential `prompt_tokens`, 24 probes, eight
+* Tokenizer fingerprinting by differential `prompt_tokens`, 24 probes, seven
   built-in tokenizer families and any `hf:`, `tiktoken:` or `file:` candidate.
 * Model equality: MMD with a Hamming kernel, the mean of per-prompt unbiased
   estimates, exact within-prompt permutation p-values; reference from another

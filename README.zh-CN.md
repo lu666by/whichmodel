@@ -49,7 +49,7 @@ whichmodel audit --base-url https://api.example.com/v1 --model gpt-4o-mini \
 added(probe) = billed(base + "\n\n" + probe) − billed(base)
 ```
 
-模板开销在两次请求里相同，互相抵消；剩下的正好是探针本身增加的 token 数，每个候选分词器都能对同样两个字符串给出精确预测。每条探针一次请求，`max_tokens=1`。内置 8 个家族（OpenAI o200k 和 cl100k、Llama 3、Qwen、DeepSeek-V3、Gemma 3、Phi-4、SmolLM2），也可以用 `--candidate NAME=hf:org/repo` 加入 Hugging Face Hub 上的任何分词器。
+模板开销在两次请求里相同，互相抵消；剩下的正好是探针本身增加的 token 数，每个候选分词器都能对同样两个字符串给出精确预测。每条探针一次请求，`max_tokens=1`。内置 7 个家族（OpenAI o200k 和 cl100k、Llama 3、Qwen、DeepSeek-V3、Gemma 3、SmolLM2），也可以用 `--candidate NAME=hf:org/repo` 加入 Hugging Face Hub 上的任何分词器。任意两个内置分词器至少在 24 条探针中的 9 条上结果不同；唯一在全部探针上都一致的一对是 o200k 和 Phi-4-mini 的分词器，它们其实是同一个分词器。
 
 ### 2. 模型等价性检验
 

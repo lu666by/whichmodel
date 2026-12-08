@@ -81,15 +81,16 @@ def delta(count: TokenCounter, probe: Probe) -> int:
 #   hf:<repo>        tokenizer.json from the Hugging Face Hub (downloaded once, cached)
 #   tiktoken:<name>  an OpenAI tiktoken encoding
 #   file:<path>      a local tokenizer.json
+# Phi-4-mini's tokenizer agrees with o200k on every probe (benchmarks/tokenizer_matrix.py),
+# so the bill cannot tell them apart and they share an entry.
 KNOWN_TOKENIZERS = {
-    "openai-o200k (GPT-4o, GPT-4.1, o-series)": "tiktoken:o200k_base",
+    "openai-o200k (GPT-4o, GPT-4.1, o-series, Phi-4-mini)": "tiktoken:o200k_base",
     "openai-cl100k (GPT-4, GPT-3.5)": "tiktoken:cl100k_base",
     "llama-3 (Llama 3.x)": "hf:unsloth/Llama-3.2-1B-Instruct",
     "qwen (Qwen2.5, Qwen3)": "hf:Qwen/Qwen2.5-0.5B-Instruct",
     "deepseek-v3 (DeepSeek V3, R1)": "hf:deepseek-ai/DeepSeek-V3",
     "gemma-3 (Gemma 3)": "hf:unsloth/gemma-3-1b-it",
-    "phi-4-mini": "hf:microsoft/Phi-4-mini-instruct",
-    "smollm2": "hf:HuggingFaceTB/SmolLM2-135M-Instruct",
+    "smollm2 (SmolLM2)": "hf:HuggingFaceTB/SmolLM2-135M-Instruct",
 }
 
 

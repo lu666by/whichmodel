@@ -132,6 +132,7 @@ jobs:
         run: |
           for f in honest substituted; do
             [ -f "$f.md" ] || continue
+            cat "$f.md"
             echo "<details><summary>$f endpoint</summary>" >> "$GITHUB_STEP_SUMMARY"
             echo >> "$GITHUB_STEP_SUMMARY"
             cat "$f.md" >> "$GITHUB_STEP_SUMMARY"
