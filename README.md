@@ -131,13 +131,33 @@ per-request speed stays flat points at queueing rather than batching.
 
 ## A real audit
 
-Every CI run audits [nanoserve](https://github.com/lu666by/nanoserve) serving
-real checkpoints on a CPU runner: once honestly (SmolLM2-135M-Instruct), and
-once with SmolLM2-360M-Instruct served under the 135M model's name. The
-reports are in the summary of each
-[CI run](https://github.com/lu666by/whichmodel/actions/workflows/ci.yml).
-Both models share a tokenizer, so the fingerprint is the same for both; the
-equality test is what tells them apart.
+Every [CI run](https://github.com/lu666by/whichmodel/actions/workflows/ci.yml)
+starts two [nanoserve](https://github.com/lu666by/nanoserve) servers on a CPU
+runner that both answer to `SmolLM2-135M-Instruct`: one really serves it, the
+other serves SmolLM2-360M-Instruct under that name. whichmodel audits both
+against the honest one. From one run (full reports in each run's summary):
+
+| | honest endpoint | 360M behind the 135M name |
+|---|---|---|
+| tokenizer fingerprint | SmolLM2, 24/24 probes | SmolLM2, 24/24 probes |
+| equality test, 250 vs 250 completions | MMD² = 0.018, p = 0.027: not rejected at α = 0.01 | MMD² = 0.037, p = 0.001: **DIFFERENT** |
+| conformance and billing | 11/11 pass | not run |
+| `--strict` exit status | 0 | 2 |
+
+The two models share a tokenizer, so the bill cannot tell them apart; their
+completions can. p = 0.001 is the smallest p-value 1,000 permutations can
+give. The job tests the honest endpoint at α = 0.01 so that chance alone fails
+CI at most 1% of the time.
+
+The honest endpoint's latency profile shows continuous batching from the
+outside: from 1 to 16 concurrent requests, each request slows down while the
+aggregate throughput grows sixfold.
+
+| concurrency | TTFT p50 | inter-chunk p50 | tok/s per request | aggregate tok/s |
+|---:|---:|---:|---:|---:|
+| 1 | 79 ms | 43 ms | 23.3 | 23.0 |
+| 4 | 217 ms | 74 ms | 13.5 | 52.0 |
+| 16 | 535 ms | 104 ms | 9.5 | 143.3 |
 
 ## Limitations
 

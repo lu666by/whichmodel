@@ -82,7 +82,24 @@ k((i, x), (j, y)) = 1[i = j] · (1/L) · Σ_l 1[x_l = y_l]     （取前 L = 50 
 
 ## 一次真实的审计
 
-每次 CI 都会在 CPU 机器上审计 [nanoserve](https://github.com/lu666by/nanoserve) 跑的真实权重：一次是诚实的（SmolLM2-135M-Instruct），另一次用 SmolLM2-360M-Instruct 冒充 135M。报告在每次 [CI 运行](https://github.com/lu666by/whichmodel/actions/workflows/ci.yml)的摘要里。两个模型共用分词器，指纹完全相同，能把它们区分开的是等价性检验。
+每次 [CI](https://github.com/lu666by/whichmodel/actions/workflows/ci.yml) 都会在 CPU 机器上启动两个 [nanoserve](https://github.com/lu666by/nanoserve) 服务，都自称 `SmolLM2-135M-Instruct`：一个真的在跑它，另一个用这个名字跑 SmolLM2-360M-Instruct。whichmodel 以诚实的那个为参考，审计两者。下面摘自其中一次运行（完整报告在每次运行的摘要里）：
+
+| | 诚实接口 | 用 135M 的名字跑 360M |
+|---|---|---|
+| 分词器指纹 | SmolLM2，24/24 条探针吻合 | SmolLM2，24/24 条探针吻合 |
+| 等价性检验，250 对 250 条补全 | MMD² = 0.018，p = 0.027：在 α = 0.01 下不拒绝 | MMD² = 0.037，p = 0.001：**判为不同** |
+| 协议与计费检查 | 11/11 通过 | 未运行 |
+| `--strict` 退出码 | 0 | 2 |
+
+两个模型共用分词器，账单分不出来，补全分布可以。1,000 次置换能给出的最小 p 值就是 0.001。CI 对诚实接口用 α = 0.01，保证仅因偶然而失败的概率不超过 1%。
+
+诚实接口的延迟数据从外部就能看出连续批处理：并发从 1 增加到 16 时，单个请求变慢，总吞吐却增长到 6 倍。
+
+| 并发 | 首 token 延迟 p50 | 分块间隔 p50 | 单请求 tok/s | 总 tok/s |
+|---:|---:|---:|---:|---:|
+| 1 | 79 ms | 43 ms | 23.3 | 23.0 |
+| 4 | 217 ms | 74 ms | 13.5 | 52.0 |
+| 16 | 535 ms | 104 ms | 9.5 | 143.3 |
 
 ## 局限
 
