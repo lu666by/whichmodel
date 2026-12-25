@@ -16,10 +16,11 @@ from __future__ import annotations
 import asyncio
 import statistics
 import time
+from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from .client import Client, Completion
+from .client import APIError, Client, Completion
 
 PROMPT = [
     {
@@ -52,6 +53,8 @@ class LevelResult:
     aggregate_tokens_per_s: float
     chars_per_chunk: float
     failures: int
+    retries: int = 0  # requests sent again after a rate limit, server error or lost connection
+    errors: dict[str, int] = field(default_factory=dict)  # why requests failed -> how many
 
 
 def summarize(
@@ -95,24 +98,31 @@ async def profile(
     requests_per_level: int | None = None,
     max_tokens: int = 128,
 ) -> list[LevelResult]:
+    async def one() -> Completion:
+        return await client.chat(
+            PROMPT,
+            stream=True,
+            max_tokens=max_tokens,
+            temperature=0.7,
+            stream_options={"include_usage": True},
+        )
+
     results = []
     for level in levels:
         n = requests_per_level or max(level * 2, 4)
-        gate = asyncio.Semaphore(level)
-
-        async def one(gate: asyncio.Semaphore = gate) -> Completion:
-            async with gate:
-                return await client.chat(
-                    PROMPT,
-                    stream=True,
-                    max_tokens=max_tokens,
-                    temperature=0.7,
-                    stream_options={"include_usage": True},
-                )
-
-        start = time.perf_counter()
-        outcomes = await asyncio.gather(*(one() for _ in range(n)), return_exceptions=True)
-        wall = time.perf_counter() - start
+        retried = client.retried
+        with client.concurrency(level):  # the level is the limit, not max_concurrency
+            start = time.perf_counter()
+            outcomes = await asyncio.gather(*(one() for _ in range(n)), return_exceptions=True)
+            wall = time.perf_counter() - start
         outs = [o for o in outcomes if isinstance(o, Completion)]
-        results.append(summarize(level, outs, wall, len(outcomes) - len(outs)))
+        errors = [o for o in outcomes if isinstance(o, BaseException)]
+        summary = summarize(level, outs, wall, len(errors))
+        summary.retries = client.retried - retried
+        summary.errors = dict(
+            Counter(
+                f"HTTP {e.status}" if isinstance(e, APIError) else type(e).__name__ for e in errors
+            )
+        )
+        results.append(summary)
     return results

@@ -1,11 +1,14 @@
-"""How well the probes tell the built-in candidate tokenizers apart.
+"""How well do the probes tell the built-in tokenizers apart, and are their counts right?
 
-Loads every tokenizer in ``KNOWN_TOKENIZERS`` (downloading them) and prints
-two Markdown tables: the tokens each probe adds under each tokenizer, and
-for every pair of tokenizers, the number of probes on which they disagree.
-A pair that agreed on every probe could not be told apart from the bill.
-Exits with status 1 if a tokenizer fails to load or a pair is indistinguishable.
+Loads every tokenizer in ``KNOWN_TOKENIZERS`` (downloading them) and prints two Markdown tables:
+the tokens that each probe adds under each tokenizer, and for every pair of tokenizers the number
+of probes on which they disagree.  A pair that agreed on every probe could not be told apart from
+the bill.
 
+The package carries these counts, so that an audit needs no tokenizer.  Exits with status 1 if one
+of them is wrong, a tokenizer fails to load, or a pair is indistinguishable.
+
+    pip install "whichmodel[tokenizers]"
     python benchmarks/tokenizer_matrix.py
 """
 
@@ -14,7 +17,7 @@ from __future__ import annotations
 import sys
 from itertools import combinations
 
-from whichmodel.fingerprint import KNOWN_TOKENIZERS, PROBES, delta, load_candidates
+from whichmodel.fingerprint import KNOWN_COUNTS, KNOWN_TOKENIZERS, PROBES, load_candidates, predict
 
 
 def main() -> int:
@@ -24,16 +27,22 @@ def main() -> int:
         print(f"could not load {name}: {error}", file=sys.stderr)
     names = list(counters)
     short = {n: n.split(" ")[0] for n in names}
-    deltas = {n: [delta(counters[n], p) for p in PROBES] for n in names}
+    counts = {n: predict(counters[n]) for n in names}
+
+    wrong = [n for n in names if counts[n] != KNOWN_COUNTS[n]]
+    for name in wrong:
+        row = " ".join(str(counts[name][p.name]) for p in PROBES)
+        print(f"the built-in counts of {name} are wrong; they should be: {row}", file=sys.stderr)
 
     def differ(a: str, b: str) -> int:
-        return sum(x != y for x, y in zip(deltas[a], deltas[b], strict=True))
+        return sum(counts[a][p.name] != counts[b][p.name] for p in PROBES)
 
     print("Tokens each probe adds to the base message:\n")
     print("| probe | " + " | ".join(short[n] for n in names) + " |")
     print("|---|" + "---:|" * len(names))
-    for i, probe in enumerate(PROBES):
-        print(f"| {probe.name} | " + " | ".join(str(deltas[n][i]) for n in names) + " |")
+    for probe in PROBES:
+        cells = [str(counts[n][probe.name]) for n in names]
+        print(f"| {probe.name} | " + " | ".join(cells) + " |")
 
     print(f"\nProbes (of {len(PROBES)}) on which two tokenizers disagree:\n")
     print("| | " + " | ".join(short[n] for n in names) + " |")
@@ -46,7 +55,7 @@ def main() -> int:
         return 1
     k, a, b = min((differ(a, b), a, b) for a, b in combinations(names, 2))
     print(f"\nClosest pair: {a} and {b}, told apart by {k} of {len(PROBES)} probes.")
-    return 1 if errors or k == 0 else 0
+    return 1 if errors or wrong or k == 0 else 0
 
 
 if __name__ == "__main__":

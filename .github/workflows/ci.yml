@@ -109,18 +109,22 @@ jobs:
             for _ in $(seq 150); do curl -sf "$url/models" > /dev/null && break; sleep 2; done
             curl -sf "$url/models"; echo
           done
+      # The default --alpha 0.01 would fail one honest run in a hundred.
       - name: Audit the honest endpoint (expect a clean report)
         run: |
           whichmodel audit --base-url "$URL_135M" --model "$NAME" \
-            --reference-url "$URL_135M" --claimed-tokenizer smollm2 --alpha 0.01 \
+            --reference-url "$URL_135M" --claimed-tokenizer smollm2 --alpha 0.001 \
             --levels 1 4 16 --perf-max-tokens 64 --out honest.md --json honest.json --strict
+      # These two models hardly ever give the same answer twice, so the differences are hard to see,
+      # and with the default of 10 answers per question it depends on the questions whether they are.
       - name: Audit the substituted endpoint (expect the equality test to reject)
         shell: bash
         run: |
           set +e
           whichmodel audit --base-url "$URL_360M" --model "$NAME" \
             --reference-url "$URL_135M" --claimed-tokenizer smollm2 \
-            --only tokenizer equality --out substituted.md --json substituted.json --strict
+            --samples-per-prompt 20 --seed 1 --only tokenizer equality \
+            --out substituted.md --json substituted.json --strict
           code=$?
           set -e
           echo "exit status $code"

@@ -30,6 +30,14 @@ def test_multi_token_chunks_show_up(serve):
     assert three.chars_per_chunk > 2 * one.chars_per_chunk
 
 
+def test_failures_and_retries_are_counted(serve):
+    limited, filtered = run_profile(serve(rate_limited=3, retry_after_ms=20), levels=(1, 2))
+    assert (limited.retries, limited.failures, limited.errors) == (3, 0, {})
+    assert (filtered.retries, filtered.failures) == (0, 0)
+    level = run_profile(serve(filter_every=4), levels=(2,))[0]
+    assert (level.retries, level.failures, level.errors) == (0, 1, {"HTTP 400": 1})
+
+
 def test_percentiles():
     p = percentiles([float(i) for i in range(101)])
     assert (p["p50"], p["p90"], p["p99"], p["mean"]) == (50.0, 90.0, 99.0, 50.0)

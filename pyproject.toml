@@ -4,14 +4,27 @@ build-backend = "hatchling.build"
 
 [project]
 name = "whichmodel"
-version = "0.2.0"
-description = "Audit an OpenAI-compatible LLM API: is it serving the model it claims, billing honestly, and following the protocol?"
+version = "0.3.0"
+description = "Is that LLM API serving the model you pay for? Audits OpenAI- and Claude-compatible endpoints: the model behind them, the bill, prompt caching and the protocol."
 readme = "README.md"
-license = "MIT"
-license-files = ["LICENSE"]
+license = "MIT AND CC-BY-4.0" # the code, and the public answers in known.json.gz
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 authors = [{ name = "Boyu Lu" }]
 requires-python = ">=3.10"
-keywords = ["llm", "audit", "openai", "api", "model-substitution", "mmd", "tokenizer", "benchmark"]
+keywords = [
+    "llm",
+    "audit",
+    "openai",
+    "anthropic",
+    "claude",
+    "api",
+    "relay",
+    "model-substitution",
+    "model-fingerprinting",
+    "mmd",
+    "tokenizer",
+    "prompt-caching",
+]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
@@ -19,17 +32,14 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Software Development :: Testing",
+    "Typing :: Typed",
 ]
-dependencies = [
-    "httpx>=0.25",
-    "numpy>=1.24",
-    "tokenizers>=0.15",
-    "huggingface_hub>=0.20",
-    "tiktoken>=0.6",
-]
+dependencies = ["httpx>=0.25", "numpy>=1.24"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "aiohttp>=3.9", "ruff>=0.6", "mypy>=1.10"]
+# For tokenizers beyond the built-in ones (--candidate, --claimed-tokenizer hf:... or tiktoken:...)
+tokenizers = ["tokenizers>=0.15", "huggingface_hub>=0.20", "tiktoken>=0.6"]
+dev = ["whichmodel[tokenizers]", "pytest>=8", "aiohttp>=3.9", "ruff>=0.6", "mypy>=1.10"]
 
 [project.scripts]
 whichmodel = "whichmodel.__main__:main"
@@ -40,6 +50,9 @@ Issues = "https://github.com/lu666by/whichmodel/issues"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/whichmodel"]
+
+[tool.hatch.build.targets.sdist]
+exclude = ["docs/assets"] # the README links to them on GitHub
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

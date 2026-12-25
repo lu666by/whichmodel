@@ -17,28 +17,26 @@ import httpx
 import pytest
 
 from whichmodel.client import APIError, Client, rejected_parameter, retry_after
-from whichmodel.conformance import SHORT, Context, run_checks
-from whichmodel.equality import generated
-from whichmodel.fingerprint import load_counter
+from whichmodel.conformance import SHORT, run_checks
+from whichmodel.equality import answer
 from whichmodel.perf import summarize
+from whichmodel.wire import Completion, _content
 
 
-def audit(server, counter=None):
+def audit(server):
     async def run():
         async with Client(server.url, "fake-model") as client:
-            results = await run_checks(client, Context(counter=counter))
+            results = await run_checks(client)
             return {r.name: r for r in results}, client
 
     return asyncio.run(run())
 
 
-@pytest.fixture
-def counter(tokenizer_file):
-    return load_counter(f"file:{tokenizer_file}")
+GREEDY = ("temperature 0 is deterministic", "streaming changes neither the answer nor the bill")
 
 
-def test_a_reasoning_model_is_audited_without_false_alarms(serve, counter):
-    results, client = audit(serve(reasoning_tokens=20, reasoning_params=True), counter)
+def test_a_reasoning_model_is_audited_without_false_alarms(serve):
+    results, client = audit(serve(reasoning_tokens=20, reasoning_params=True))
     alarms = {
         n: (r.status, r.detail) for n, r in results.items() if r.status not in ("pass", "info")
     }
@@ -46,9 +44,9 @@ def test_a_reasoning_model_is_audited_without_false_alarms(serve, counter):
     assert set(client.adaptations) == {"max_tokens", "temperature"}
     assert client.adaptations["max_tokens"].startswith("sent as `max_completion_tokens`")
     assert "Only the default (1) value is supported" in client.adaptations["temperature"]
-    for name in ("temperature 0 is deterministic", "streamed and non-streamed outputs agree"):
+    for name in GREEDY:
         assert results[name].status == "info" and "default temperature" in results[name].detail
-    assert results["max_tokens is honoured"].detail.startswith("stops at max_completion_tokens")
+    assert results["the token limit is honoured"].detail.startswith("stops at 16 tokens")
     billing = results["completion tokens are billed honestly"]
     assert billing.status == "pass" and billing.evidence["reasoning_reported"] > 0
     assert "reasoning" in results["usage is reported and adds up"].detail
@@ -56,33 +54,67 @@ def test_a_reasoning_model_is_audited_without_false_alarms(serve, counter):
     assert client.reasoning and client.tokens_used["reasoning"] > 0
 
 
-def test_overbilling_is_still_caught_on_a_reasoning_model(serve, counter):
-    results, _ = audit(serve(reasoning_tokens=20, reasoning_params=True, overbill=1.5), counter)
+def test_a_used_up_budget_can_be_an_error(serve):
+    """GPT-5 answers 400, not an empty completion, when reasoning hits the token limit."""
+    server = serve(reasoning_tokens=30, reasoning_params=True, budget_error=True)
+    results, client = audit(server)
+    alarms = {
+        n: (r.status, r.detail) for n, r in results.items() if r.status not in ("pass", "info")
+    }
+    assert not alarms and client.reasoning
+    assert (
+        "HTTP 400 when reasoning uses up the limit" in results["the token limit is honoured"].detail
+    )
+    assert results["n returns n choices"].status == "pass"  # not "n > 1 is not supported"
+
+
+def test_azures_first_event_is_not_a_violation(serve):
+    """It has no choices and an empty id: it reports what the content filter made of the prompt."""
+    results, _ = audit(serve(azure=True))
+    assert results["streaming follows the protocol"].status == "pass"
+
+
+def test_content_can_be_a_list_of_chunks(serve):
+    server = serve(content_parts=True, reasoning_tokens=5)
+
+    async def run():
+        async with Client(server.url, "fake-model") as client:
+            return await client.chat(SHORT, max_tokens=12)
+
+    out = asyncio.run(run())
+    assert out.text and out.reasoning and out.reasoning not in out.text
+    thinking = {"type": "thinking", "thinking": [{"type": "text", "text": "a"}]}
+    assert _content([thinking, {"type": "text", "text": "b"}, {"type": "reference"}]) == ("b", "a")
+    assert _content("plain") == ("plain", "") and _content(None) == ("", "")
+
+
+def test_overbilling_is_still_caught_on_a_reasoning_model(serve):
+    results, _ = audit(serve(reasoning_tokens=20, reasoning_params=True, overbill=1.5))
     billing = results["completion tokens are billed honestly"]
     assert billing.status == "fail", billing
-    assert "reasoning tokens" in billing.detail
+    assert "for reasoning" in billing.detail
 
 
-def test_reasoning_billed_but_never_reported_fails(serve, counter):
-    results, client = audit(serve(reasoning_tokens=20, report_reasoning=False), counter)
+def test_reasoning_billed_but_never_reported_fails(serve):
+    results, client = audit(serve(reasoning_tokens=20, report_reasoning=False))
     billing = results["completion tokens are billed honestly"]
     assert billing.status == "fail"
     assert "nothing in the responses accounts for the rest" in billing.detail
     assert not client.reasoning
 
 
-def test_returned_reasoning_text_accounts_for_the_bill(serve, counter):
+def test_returned_reasoning_text_accounts_for_the_bill(serve):
     server = serve(reasoning_tokens=20, report_reasoning=False, return_reasoning=True)
-    results, client = audit(server, counter)
+    results, client = audit(server)
     billing = results["completion tokens are billed honestly"]
     assert billing.status == "pass", billing
     assert billing.evidence["reasoning_returned"] > 0
     assert client.reasoning
-    assert results["streaming follows the SSE protocol"].status == "pass"
+    assert results["streaming follows the protocol"].status == "pass"
 
 
-def test_strictly_validated_parameters_are_dropped(serve, counter):
-    results, client = audit(serve(extra_forbidden=("seed", "stream_options")), counter)
+def test_strictly_validated_parameters_are_dropped(serve):
+    results, client = audit(serve(extra_forbidden=("seed", "stream_options")))
     assert set(client.adaptations) == {"seed", "stream_options"}
     assert "Extra inputs are not permitted" in client.adaptations["seed"]
     assert results["seed makes sampling reproducible"].status == "info"
@@ -149,12 +181,54 @@ def test_dropped_connections_are_retried():
     assert call(handler).text == "hi" and len(calls) == 3
 
 
+@pytest.mark.parametrize("trouble", ["read timeout", 408, 409, 429, 503])
+def test_passing_trouble_is_retried(trouble):
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        if len(calls) > 1:
+            return ok_response()
+        if isinstance(trouble, int):
+            return httpx.Response(trouble, text="later")
+        raise httpx.ReadTimeout("", request=request)
+
+    assert call(handler).text == "hi" and len(calls) == 2
+
+
+def test_a_proxy_is_not_used_for_this_machine(serve, monkeypatch):
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")  # nothing listens there
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    server = serve()
+
+    async def run():
+        async with Client(server.url, "fake-model", retries=0) as client:
+            return await client.chat(SHORT, max_tokens=2)
+
+    assert asyncio.run(run()).text
+
+
 def test_retries_give_up_eventually():
     def handler(request):
         raise httpx.RemoteProtocolError("peer closed connection", request=request)
 
     with pytest.raises(httpx.RemoteProtocolError):
         call(handler, retries=2)
+
+
+@pytest.mark.parametrize(("status", "told", "sent"), [(429, "false", 1), (404, "true", 2)])
+def test_the_server_knows_best_whether_to_try_again(status, told, sent):
+    """A spend limit that is used up is a 429 too, and waiting does not help against it."""
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(status, headers={"x-should-retry": told}, text="no")
+
+    with pytest.raises(APIError):
+        call(handler, retries=1)
+    assert len(calls) == sent
 
 
 def test_an_error_inside_a_stream_is_raised_and_retried():
@@ -187,6 +261,23 @@ def test_an_error_with_status_200_is_an_error():
     with pytest.raises(APIError) as info:
         call(handler)
     assert info.value.status == 404
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "message"),
+    [
+        (401, '{"error": {"message": "Incorrect API key", "code": 1}}', "Incorrect API key"),
+        (404, '{"error": "model \'x\' not found"}', "model 'x' not found"),  # Ollama
+        (422, '{"detail": "Not a chat model"}', "Not a chat model"),  # FastAPI
+        (502, "<html>\r\n<head><title>502 Bad\r\n Gateway</title></head>", "502 Bad Gateway"),
+        (500, "it broke\n\n  here", "it broke here"),
+        (200, "<html><body>Welcome</body></html>", "<html><body>Welcome</body></html>"),
+    ],
+)
+def test_errors_fit_on_one_line(status, body, message):
+    with pytest.raises(APIError) as info:
+        call(lambda request: httpx.Response(status, text=body), retries=0)
+    assert str(info.value) == f"HTTP {status}: {message}"
 
 
 @pytest.mark.parametrize(
@@ -266,16 +357,78 @@ def test_rejected_parameters_are_recognised(body, sent, param):
     assert (found[0] if found else None) == param
 
 
+def test_a_long_explanation_does_not_hide_the_new_name():
+    client = Client("http://api.test/v1", "m")
+    message = "'max_tokens' is not supported with this model. " + "Please read this. " * 20
+    error = {"message": message + "Use 'max_completion_tokens' instead.", "param": "max_tokens"}
+    client._learn(json.dumps({"error": error}), {"max_tokens": 8})
+    assert client.adaptations["max_tokens"].startswith("sent as `max_completion_tokens`")
+    asyncio.run(client.aclose())
+
+
 def test_only_safe_changes_are_learned():
     client = Client("http://api.test/v1", "m")
     # max_tokens refused for its value: renaming it would lift the limit
     too_big = {"error": {"message": "max_tokens is too large: 99999", "param": "max_tokens"}}
     client._learn(json.dumps(too_big), {"max_tokens": 99999})
+    # out-of-range temperature must not drop temperature globally
+    bad_range = {
+        "error": {"message": "temperature must be between 0 and 2", "param": "temperature"}
+    }
+    client._learn(json.dumps(bad_range), {"temperature": 5})
     # stop is what a check tests: it is reported, never silently dropped
     no_stop = {"error": {"message": "Unsupported parameter: 'stop'", "param": "stop"}}
     client._learn(json.dumps(no_stop), {"stop": ["x"]})
     assert client.adaptations == {}
     asyncio.run(client.aclose())
+
+
+def test_positive_only_temperature_omits_only_zero():
+    seen = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        seen.append(body.get("temperature"))
+        if body.get("temperature") == 0:
+            return httpx.Response(
+                400,
+                json={"error": {"message": "temperature must be > 0", "param": "temperature"}},
+            )
+        return ok_response()
+
+    async def run():
+        transport = httpx.MockTransport(handler)
+        async with Client("http://api.test/v1", "m", backoff=0.01, transport=transport) as c:
+            await c.chat(SHORT, max_tokens=4, temperature=0)
+            await c.chat(SHORT, max_tokens=4, temperature=0.7)
+            return c
+
+    client = asyncio.run(run())
+    assert seen == [0, None, 0.7]
+    assert client.no_greedy and "temperature" not in client.dropped
+    assert "temperature=0" in client.adaptations
+
+
+def test_positive_only_temperature_skips_greedy_checks():
+    def handler(request):
+        body = json.loads(request.content)
+        if body.get("temperature") == 0:
+            return httpx.Response(
+                400,
+                json={"error": {"message": "temperature must be > 0", "param": "temperature"}},
+            )
+        return ok_response("A bright blue sky over the lighthouse keeper today.")
+
+    async def run():
+        transport = httpx.MockTransport(handler)
+        async with Client("http://api.test/v1", "m", backoff=0.01, transport=transport) as c:
+            results = await run_checks(c)
+            return {r.name: r for r in results}
+
+    results = asyncio.run(run())
+    for name in GREEDY:
+        assert results[name].status == "info"
+        assert "rejects temperature 0" in results[name].detail
 
 
 def test_retry_after_headers():
@@ -287,16 +440,40 @@ def test_retry_after_headers():
     assert retry_after({}) is None
 
 
-def test_reasoning_is_compared_where_the_model_starts():
-    assert generated("Paris.", "The user asks") == "The user asks\n\nParis."
-    assert generated("<think>\nThe user asks\n</think>\n\nParis.") == "The user asks\n\nParis."
-    assert generated("<think>\nThe user asks, and") == "The user asks, and"
-    assert generated("plain text") == "plain text"
+def test_a_cancelled_request_always_ends():
+    """With anyio before 4.14, some went on waiting for a lock, and the audit with them."""
+
+    class Stuck(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request):
+            try:
+                await asyncio.sleep(3600)
+            finally:
+                await asyncio.Event().wait()
+
+    async def run():
+        async with Client("http://api.test/v1", "m", max_concurrency=1, transport=Stuck()) as c:
+            for sent in (1, 2):  # the second one needs the place of the first
+                request = asyncio.ensure_future(c.chat(SHORT))
+                await asyncio.sleep(0.05)
+                assert c.requests_sent == sent
+                request.cancel()
+                await asyncio.wait([request], timeout=5)
+                assert request.cancelled()
+
+    asyncio.run(run())
+
+
+def test_only_the_answer_is_compared():
+    """Whether an endpoint shows the reasoning depends on how a model is served."""
+    assert answer("<think>\nThe user asks\n</think>\n\nParis.") == "Paris."
+    assert answer("\n<think>\nThe user asks\n</think>\n\nParis.\n") == "Paris."
+    assert answer("<think>\nThe user asks, and") == ""
+    # some chat templates open the tag themselves, so the text starts inside it
+    assert answer("The user asks\n</think>\n\nParis.") == "Paris."
+    assert answer("plain text") == answer("\n plain text") == "plain text"
 
 
 def test_speed_counts_only_the_visible_answer():
-    from whichmodel.client import Completion
-
     out = Completion(
         text="x" * 10,
         finish_reason="stop",

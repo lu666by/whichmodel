@@ -18,12 +18,14 @@ from __future__ import annotations
 import argparse
 import sys
 import time
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from tests.fake_api import FakeModel, draw
-from whichmodel.equality import PROMPTS, mmd_test
+from tests.fake_api import PROMPTS, FakeModel, draw
+from whichmodel.equality import mmd_test
 
 SCENARIOS = {
     "same model (false positives)": (FakeModel(seed=0), 1.0),
@@ -34,6 +36,13 @@ SCENARIOS = {
     "logit noise σ=0.6": (FakeModel(seed=0, perturb=0.6), 1.0),
     "logit noise σ=0.3": (FakeModel(seed=0, perturb=0.3), 1.0),
 }
+
+
+def rejects(trial: int, scenario: str, size: int, permutations: int, alpha: float) -> bool:
+    model, temperature = SCENARIOS[scenario]
+    audit = draw(model, size, temperature, seed=2 * trial + 1)
+    reference = draw(FakeModel(seed=0), size, 1.0, seed=2 * trial + 2)
+    return mmd_test(audit, reference, num_permutations=permutations, alpha=alpha, seed=trial).reject
 
 
 def main() -> None:
@@ -47,24 +56,24 @@ def main() -> None:
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
 
-    reference = FakeModel(seed=0)
     header = ["per prompt (per side)", *SCENARIOS]
     print("| " + " | ".join(header) + " |")
-    print("|" + "---:|" * len(header))
+    print("|" + "---:|" * len(header), flush=True)
     start = time.perf_counter()
-    for n in args.sizes:
-        cells = [f"{n} ({n * len(PROMPTS)})"]
-        for model, temperature in SCENARIOS.values():
-            rejected = 0
-            for t in range(args.trials):
-                audit = draw(model, n, temperature, seed=2 * t + 1)
-                ref = draw(reference, n, 1.0, seed=2 * t + 2)
-                result = mmd_test(
-                    audit, ref, num_permutations=args.permutations, alpha=args.alpha, seed=t
+    with ProcessPoolExecutor() as pool:
+        for n in args.sizes:
+            cells = [f"{n} ({n * len(PROMPTS)})"]
+            for scenario in SCENARIOS:
+                once = partial(
+                    rejects,
+                    scenario=scenario,
+                    size=n,
+                    permutations=args.permutations,
+                    alpha=args.alpha,
                 )
-                rejected += result.reject
-            cells.append(f"{rejected / args.trials:.2f}")
-        print("| " + " | ".join(cells) + " |", flush=True)
+                rejected = sum(pool.map(once, range(args.trials), chunksize=4))
+                cells.append(f"{rejected / args.trials:.2f}")
+            print("| " + " | ".join(cells) + " |", flush=True)
     elapsed = time.perf_counter() - start
     print(
         f"\n{args.trials} trials per cell, {args.permutations} permutations, "
