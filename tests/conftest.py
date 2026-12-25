@@ -2,19 +2,17 @@ from __future__ import annotations
 
 import pytest
 
-from .fake_api import Behaviour, FakeModel, FakeServer, Running, build_tokenizer
+from .fake_api import TOKENIZER, Behaviour, FakeModel, FakeServer, Running, load_tokenizer
 
 
 @pytest.fixture(scope="session")
 def tokenizer():
-    return build_tokenizer()
+    return load_tokenizer()
 
 
 @pytest.fixture(scope="session")
-def tokenizer_file(tokenizer, tmp_path_factory):
-    path = tmp_path_factory.mktemp("tok") / "tokenizer.json"
-    tokenizer.save(str(path))
-    return path
+def tokenizer_file():
+    return TOKENIZER
 
 
 @pytest.fixture

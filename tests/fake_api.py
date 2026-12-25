@@ -25,6 +25,7 @@ import threading
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -42,6 +43,7 @@ WORDS = (  # noqa: SIM905 -- easier to read than 75 quoted strings
 ).split()
 
 PROMPTS = [q.text for q in ask(25, seed=1)]
+TOKENIZER = Path(__file__).parent / "data" / "tokenizer.json"
 
 
 @dataclass
@@ -158,22 +160,12 @@ def draw(
     return out
 
 
-def build_tokenizer():
-    from tokenizers import Tokenizer, decoders, models, pre_tokenizers, trainers
+def load_tokenizer():
+    """Byte-level BPE, trained on ``WORDS`` with ``tokenizers`` 0.22 (1.0 no longer trains)."""
+    from tokenizers import Tokenizer
 
-    tok = Tokenizer(models.BPE())
-    tok.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
-    tok.decoder = decoders.ByteLevel()
-    trainer = trainers.BpeTrainer(
-        vocab_size=600,
-        special_tokens=["<|im_start|>", "<|im_end|>", "<|endoftext|>"],
-        initial_alphabet=pre_tokenizers.ByteLevel.alphabet(),
-        show_progress=False,
-    )
-    tok.train_from_iterator(
-        [" ".join(WORDS)] * 50 + ["Reply with the single word OK."] * 5, trainer
-    )
-    return tok
+    tok = Tokenizer.from_file(str(TOKENIZER))
+    return tok.compile() if hasattr(tok, "compile") else tok
 
 
 @dataclass

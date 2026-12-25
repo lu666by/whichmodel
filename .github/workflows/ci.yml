@@ -4,6 +4,10 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      nanoserve:
+        description: the branch or tag of nanoserve to audit
+        default: main
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -77,6 +81,7 @@ jobs:
     name: audit nanoserve serving real models
     runs-on: ubuntu-latest
     env:
+      NANOSERVE: ${{ inputs.nanoserve || 'main' }}
       URL_135M: http://127.0.0.1:8001/v1
       URL_360M: http://127.0.0.1:8002/v1
       NAME: SmolLM2-135M-Instruct
@@ -86,7 +91,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install torch --index-url https://download.pytorch.org/whl/cpu
-      - run: pip install -e ".[dev]" "nanoserve @ git+https://github.com/lu666by/nanoserve"
+      - run: pip install -e ".[dev]" "nanoserve @ git+https://github.com/lu666by/nanoserve@$NANOSERVE"
       - uses: actions/cache@v4
         with:
           path: models

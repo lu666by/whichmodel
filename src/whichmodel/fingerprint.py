@@ -33,6 +33,7 @@ from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -162,7 +163,9 @@ def _load(kind: str, target: str) -> TokenCounter:
         path = str(Path(target).expanduser())
         if not Path(path).is_file():  # the library's own message doesn't name the file
             raise FileNotFoundError(f"no such file: {path}")
-    tok = Tokenizer.from_file(path)
+    tok: Any = Tokenizer.from_file(path)
+    if hasattr(tok, "compile"):  # since tokenizers 1.0, before it can encode
+        tok = tok.compile()
     return lambda text: len(tok.encode(text, add_special_tokens=False).ids)
 
 

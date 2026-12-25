@@ -68,6 +68,9 @@ use, and begins with a verdict.
 
 ### Fixed: audits that ended in a traceback
 
+* `tokenizers` 1.0 (December 2026) has a new interface. With a new installation of 0.2.0, every audit
+  that includes the tokenizer section, as it does by default, ends in an `AttributeError`. Both
+  versions work now.
 * A section that cannot be completed is listed with the reason, and the others go on. One small
   request comes first, so a wrong key, address or model name costs one request and gets a message
   that says what to check.

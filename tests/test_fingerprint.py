@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 import pytest
 
@@ -17,18 +18,23 @@ from whichmodel.fingerprint import (
 
 
 def other_tokenizer_file(tmp_path):
-    """A different family: a WordPiece-like whitespace tokenizer with digits split."""
-    from tokenizers import Tokenizer, models, pre_tokenizers, trainers
-
-    tok = Tokenizer(models.WordLevel(unk_token="[UNK]"))
-    tok.pre_tokenizer = pre_tokenizers.Sequence(
-        [pre_tokenizers.Whitespace(), pre_tokenizers.Digits(individual_digits=True)]
-    )
-    tok.train_from_iterator(
-        ["hello world 0 1 2 3 4 5 6 7 8 9"], trainers.WordLevelTrainer(special_tokens=["[UNK]"])
-    )
+    """A different family: whole words, most of them unknown, and single digits."""
+    split = [{"type": "Whitespace"}, {"type": "Digits", "individual_digits": True}]
+    words = ["[UNK]", "hello", "world", *"0123456789"]
+    vocab = {word: i for i, word in enumerate(words)}
+    tokenizer = {
+        "version": "1.0",
+        "truncation": None,
+        "padding": None,
+        "added_tokens": [],
+        "normalizer": None,
+        "pre_tokenizer": {"type": "Sequence", "pretokenizers": split},
+        "post_processor": None,
+        "decoder": None,
+        "model": {"type": "WordLevel", "vocab": vocab, "unk_token": "[UNK]"},
+    }
     path = tmp_path / "other.json"
-    tok.save(str(path))
+    path.write_text(json.dumps(tokenizer), encoding="utf-8")
     return path
 
 

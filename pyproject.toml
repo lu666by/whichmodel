@@ -34,11 +34,11 @@ classifiers = [
     "Topic :: Software Development :: Testing",
     "Typing :: Typed",
 ]
-dependencies = ["httpx>=0.25", "numpy>=1.24"]
+dependencies = ["httpx>=0.25,<1", "numpy>=1.24"]
 
 [project.optional-dependencies]
 # For tokenizers beyond the built-in ones (--candidate, --claimed-tokenizer hf:... or tiktoken:...)
-tokenizers = ["tokenizers>=0.15", "huggingface_hub>=0.20", "tiktoken>=0.6"]
+tokenizers = ["tokenizers>=0.15,<2", "huggingface_hub>=0.20", "tiktoken>=0.6"]
 dev = ["whichmodel[tokenizers]", "pytest>=8", "aiohttp>=3.9", "ruff>=0.6", "mypy>=1.10"]
 
 [project.scripts]

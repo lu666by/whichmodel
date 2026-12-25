@@ -237,7 +237,7 @@ def mmd_test(
         tallies = [Counter(side).most_common() for side in (a, r)]
         evidence.append(Evidence(about.text, about.about, per_prompt[p], *tallies))
     p_value = float((1 + np.sum(null >= observed - 1e-9)) / (1 + num_permutations))
-    low, high = float(null.min()), float(null.max())
+    low, high = float(np.min(null)), float(np.max(null))
     high = max(high, low + 1e-6)  # if all answers are the same, so are all shuffles
     counts, _ = np.histogram(null, bins=24, range=(low, high))
 
