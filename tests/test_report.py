@@ -162,6 +162,17 @@ def test_the_table_of_long_prompts():
     text = report(context=found).to_markdown()
     assert "| ❌ | Long prompts | cut |" in text
     assert "| 1 | 32,500 | □ ■ |\n| 2 | – | □ ■ |" in text
+    assert "Text 3" not in text
+    row = [False] * 7 + [True] * 3
+    by_name = [None, None, None, False, None, None, None, True, None, None]
+    text = report(context=Context("fail", "cut", 9, [9] * 3, [row, row, by_name])).to_markdown()
+    assert "| 3 | 9 | · · · □ · · · ■ · · |" in text
+    assert "missing both times, and for the nearest one that never was." in text
+    alone = [None] * 5 + [False] + [None] * 4
+    text = report(
+        context=Context("warn", "?", 9, [9] * 3, [[False] * 10] * 2 + [alone])
+    ).to_markdown()
+    assert "Text 3 asked by name for a code that was missing both times.\n" in text
     refused = Context("info", "refused", 32000, [], [])
     assert "## Long prompts" not in report(context=refused).to_markdown()
 

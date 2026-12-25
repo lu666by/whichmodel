@@ -11,6 +11,7 @@ from whichmodel.context import Context
 from whichmodel.equality import EqualityResult, Evidence, Look, Null
 from whichmodel.fingerprint import Fingerprint, Match
 from whichmodel.known import Bill, Candidate, Identity
+from whichmodel.language import speaking
 from whichmodel.perf import LevelResult
 from whichmodel.report import Report
 
@@ -104,3 +105,21 @@ def test_an_audit_that_found_nothing_out_has_a_page_too():
     page = Report("http://x/v1", "m", errors={"endpoint": "HTTP 401"}).to_html()
     read(page)
     assert "NO VERDICT" in page and "HTTP 401" in page
+
+
+def test_a_third_long_text_shows_what_it_asked_for():
+    row = [False] * 7 + [True] * 3
+    by_name = [None, None, None, False, None, None, None, True, None, None]
+    two = Report("http://x/v1", "m", context=Context("fail", "cut", 9, [9] * 2, [row, row]))
+    three = Report(
+        "http://x/v1", "m", context=Context("fail", "cut", 9, [9] * 3, [row, row, by_name])
+    )
+    for made, extra in ((two, 0), (three, 1)):
+        page = made.to_html()
+        read(page)
+        cells = page[page.index('<div class="requests long">') :]
+        assert cells.count('class="off"') == 8 * extra
+        assert page.count("the nearest one that never was") == extra
+        assert page.count("one that it was not asked for") == extra
+    with speaking("zh"):
+        assert "。第 3 篇点名问了两个编码" in three.to_html()

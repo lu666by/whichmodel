@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.3.1
+
+### Fixed: wrong conclusions from the long prompt
+
+The check hides ten codes in a long text and asks for all of them. Three things misled it:
+
+* **A model that overlooks the same codes twice** was reported as a prompt that is cut on the way. A
+  third text now asks by name for one of these codes, and for the nearest one that was never missing.
+  If the model knows the missing one, the report says that the prompt arrives and that the model
+  overlooks this part of it.
+* **Two lists that each miss what the other has**, one half of the codes and then the other half,
+  passed as a prompt that arrives whole. That is a warning now.
+* **An answer that ends at the token limit**, as a reasoning model's can, was read as if the codes
+  after that point were missing. The question is now repeated with room for 4,096 tokens. If the
+  answers to two long texts don't end within these either, the report says just that.
+
+If the model doesn't know the missing code when asked by name, that is a problem as before, but the
+report names both possible causes, that the prompt is cut on the way or that it is more than the model
+can take in, and says how to find out which it is. Only a bill that lacks the missing part counts as a
+proof.
+
+### Changed
+
+* `--dry-run` says how often the long prompt can be sent.
+* With `--json`, `context` has a new field, `unclear`: the endpoint can be the reason, and so can the
+  model. In `found`, a code that the third text did not ask for is `null`.
+* The README says what the limit of 1% false alarms applies to, the same model served in the same way,
+  and how often other hosts of the same model were called different. It lists the price of each
+  command.
+
 ## 0.3.0
 
 An audit no longer needs a key for the real model, speaks the formats that Claude Code and Codex

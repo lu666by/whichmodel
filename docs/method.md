@@ -376,21 +376,57 @@ so: the model only seems to forget what it was told. So the model gets a text of
 … river candle orbit … The code of box 3 is 48213. … velvet harbour …
 ```
 
-It is asked, before the text and after it, to list the codes. The ones that it does not name show
-which part it never got. It has to find eight of ten codes in a text of 400 words first, because a
-model that can't do that says nothing about the endpoint. If any code is missing from the long text,
-a second text follows: models overlook things here and there, but a cut is in the same place again.
+It is asked, before the text and after it, to list the codes. It has to find eight of ten in a text
+of 400 words first, because a model that can't do that says nothing about the endpoint. If any code
+is missing from the long text, a second text follows: models overlook things here and there, but a
+cut is in the same place again.
+
+Some models overlook the same place again, too. So if a code was missing both times, a third text
+asks for two of its codes by name: one from the missing part, and the nearest that was never missing.
+A model that has the text in front of it finds that much easier than a complete list.
+
+The first line that applies is the verdict:
 
 | the codes | verdict |
 |---|---|
-| each is found in one of the texts | fine |
-| the bill shows less than 80% of the text | a failure: the prompt was cut before it was counted |
-| one part is missing, the same both times, and at least three codes elsewhere are found | a failure: the prompt is cut |
-| others are missing | a warning: a part is lost, or the model can't read that much |
-| the prompt is refused, or the short text fails | no verdict, with the reason |
+| all are in the first list | fine |
+| some are missing twice, and the bill shows less than 80% of the text | a failure: what was never counted never arrived |
+| three or more are missing from one list and not from the other | a warning: some requests lose a part, or the model overlooks a lot |
+| none is missing twice | fine |
+| asked by name, the model knows a code that it left out twice | a warning: the prompt arrives, and the model overlooks this part of it when it lists |
+| both lists miss the same part, and asked by name, the model knows only the code next to it | a failure: the model does not see this part |
+| others are missing twice | a warning: parts are lost, or the model can't read that much |
+| the answer to the short text ends, and those to two long ones go on past 4,096 tokens | a warning: the end is lost, with the question in it, or the model can't read that much |
+| the prompt is refused, the short text fails, or the model reasons for more than 4,096 tokens | no verdict, with the reason |
 
-An endpoint that sums up long prompts instead of cutting them loses the codes as well. One that keeps
-to a smaller context and says so, with an error, is honest.
+**Only the bill is a proof.** In the other failure, the prompt was cut on the way, or it is more than
+this model can take in: a server can cut it to the size of the context by itself, and the answers look
+the same. The report names both. The same check on the model's own API tells which it is:
+
+```
+whichmodel audit --base-url https://api.openai.com/v1 --model NAME --api-key-env KEY --only context
+```
+
+If that finds all codes, it is the endpoint's doing. Two or three texts can also miss what happens
+only now and then, and an endpoint that sums up long prompts instead of cutting them loses the codes
+as well. One that keeps to a smaller context and says so, with an error, is honest.
+
+**How well it works.** [`benchmarks/long_prompts.py`](../benchmarks/long_prompts.py) repeats the check
+with a real model, first with prompts that arrive whole and then without a part of every long one,
+which is billed all the same. 25 audits of each kind, with SmolLM2-360M-Instruct and texts of 1,000
+words:
+
+| what reaches the model | failure | warning | fine | no verdict |
+|---|---:|---:|---:|---:|
+| everything | 0 | 8 | 15 | 2 |
+| all but the first 50% | 17 | 5 | 0 | 3 |
+| all but the part between 30% and 70% | 3 | 19 | 0 | 3 |
+| all but the last 50% | 0 | 22 | 0 | 3 |
+
+So nothing that was whole is called a failure, and nothing that was cut is called fine. It is a hard
+case: a model this small overlooks a lot even in 1,000 words, and some of its answers never end (they
+were given up after 1,024 tokens here, not 4,096). Large models with 32,000 words have not been
+measured.
 
 ## 8. Latency
 

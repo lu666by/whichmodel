@@ -56,6 +56,7 @@ DROPPABLE = frozenset(
     }
 )
 ROOM_TO_THINK = 1024  # the token limit for models that refuse a limit of one
+ROOMY = 4096  # for an answer with reasoning before it; one that is done ends long before
 TRANSIENT = (httpx.TimeoutException, httpx.NetworkError, httpx.RemoteProtocolError)
 
 

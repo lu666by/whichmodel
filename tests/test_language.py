@@ -73,8 +73,8 @@ def test_there_is_no_space_between_two_chinese_characters():
         assert say(text, who="claude-opus-4.8") == "claude-opus-4.8 的回答"
         assert say(text, who=say("the endpoint")) == "被测接口的回答"
         assert say(
-            "the model never gets {part} of a prompt of {size}", part="前 70%", size="5"
-        ) == ("5 的提示词，模型根本没收到前 70%")
+            "the model does not see {part} of a prompt of {size}", part="前 70%", size="5"
+        ) == ("5 的提示词，模型看不到前 70%")
     assert say(text, who=say("the endpoint")) == "the endpoint said"
     assert not [t for t in TEXTS.values() if re.search(r"[\u4e00-\u9fff] [\u4e00-\u9fff]", t)]
 
@@ -111,7 +111,8 @@ def test_a_whole_report_in_chinese(tmp_path, capsys):
     assert cli.main(argv) == 0
     text = out.read_text(encoding="utf-8")
     assert "**不一致**：它的回答像 claude-haiku-4.5，不像 claude-opus-4.8。" in text
-    assert "模型根本没收到前 70%，却按全部长度收费" in text
+    assert "模型看不到前 70%，却按全部长度收费：要么半路被截断，要么模型读不了这么长" in text
+    assert "第 3 篇点名问了两个编码" in text
     data = json.loads(js.read_text(encoding="utf-8"))
     assert data["verdict"] == "DIFFERENT"  # for programs, it is the same word in every language
     assert "claude-haiku-4.5" in data["summary"] and "它的回答像" in data["summary"]

@@ -8,7 +8,7 @@
 The API formats are OpenAI's Chat Completions and Responses and Anthropic's Messages.
 """
 
-__version__ = "0.3.0"  # first, because the report prints it
+__version__ = "0.3.1"  # first, because the report prints it
 
 from .caching import Caching, try_cache
 from .client import APIError, Client, Completion

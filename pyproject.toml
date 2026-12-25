@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "whichmodel"
-version = "0.3.0"
+version = "0.3.1"
 description = "Is that LLM API serving the model you pay for? Audits OpenAI- and Claude-compatible endpoints: the model behind them, the bill, prompt caching and the protocol."
 readme = "README.md"
 license = "MIT AND CC-BY-4.0" # the code, and the public answers in known.json.gz

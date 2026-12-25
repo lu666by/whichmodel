@@ -21,7 +21,7 @@ import httpx
 
 from . import context, known
 from .caching import PAUSE, REPEATS, WORDS, try_cache
-from .client import ROOM_TO_THINK, APIError, Client, describe, one_line, public
+from .client import ROOM_TO_THINK, ROOMY, APIError, Client, describe, one_line, public
 from .conformance import SHORT, run_checks
 from .equality import LOOKS, PREDICTABLE, Sample, answer, collect, staged_test, together
 from .fingerprint import (
@@ -56,7 +56,6 @@ SECTIONS = {
 }
 
 BRIEF = 64  # tokens: plenty for an answer of one or a few words
-ROOMY = 4096  # the same with reasoning before it; an answer that is done ends long before
 STARVED = 0.05  # share of answers that the limit ended before anything could be read
 
 # Ways to ask for an answer without reasoning.  No endpoint knows all of them; those that it does
@@ -647,5 +646,12 @@ def plan(args: argparse.Namespace) -> str:
         lines.append(text)
         if args.reference:
             lines.append(say("The reference gets as many of its requests."))
+    if "context" in args.sections:
+        lines.append(
+            say(
+                "The long prompt is sent up to three times if the model leaves out parts of it, "
+                "and up to five times if some of its answers don't end either."
+            )
+        )
     lines.append(say("A model that reasons before it answers uses many more answer tokens."))
     return "\n".join(lines)

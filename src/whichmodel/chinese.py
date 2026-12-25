@@ -373,6 +373,8 @@ TEXTS = {
     "one that it did not find": "没找到的编码",
     "the code after {place:.0%} of the text: found": "全文 {place:.0%} 处的编码：找到了",
     "the code after {place:.0%} of the text: not found": "全文 {place:.0%} 处的编码：没找到",
+    "one that it was not asked for": "这次没问的编码",
+    "the code after {place:.0%} of the text: not asked for": "全文 {place:.0%} 处的编码：这次没问",
     "text {n}": "第 {n} 篇",
     "beginning of the text": "开头",
     "end": "结尾",
@@ -439,7 +441,24 @@ TEXTS = {
     "the model never gets {part} of a prompt of {size}; only {paid:,} tokens are billed for it": (
         "{size} 的提示词，模型根本没收到 {part}；账单也只算了 {paid:,} 个 token"
     ),
-    "the model never gets {part} of a prompt of {size}": ("{size} 的提示词，模型根本没收到 {part}"),
+    "a prompt of {size} arrives whole: the model finds {first} and then {second} of {codes} codes "
+    "hidden in it, and misses none of them twice": (
+        "{size} 的提示词完整送到：藏在里面的 {codes} 个编码，"
+        "模型两次分别找到 {first} 个和 {second} 个，没有一个两次都漏"
+    ),
+    "the model finds {first} and then {second} of {codes} codes in prompts of {size}, not the same "
+    "ones each time: some requests lose a part of the text, or the model overlooks much of it": (
+        "{size} 的提示词里有 {codes} 个编码，模型两次分别找到 {first} 个和 {second} 个，"
+        "漏的还不一样：要么有的请求丢了一部分，要么模型看漏了很多"
+    ),
+    "a prompt of {size} arrives, but the model overlooks {part} of it when it lists the codes: "
+    "asked by name for one from there, it knows it": (
+        "{size} 的提示词送到了，但模型列编码时两次都漏掉 {part}：点名问那里的编码，它又答得上来"
+    ),
+    "the model does not see {part} of a prompt of {size}": "{size} 的提示词，模型看不到 {part}",
+    ": it is cut on the way, or more than the model can take in": (
+        "：要么半路被截断，要么模型读不了这么长"
+    ),
     ", which is billed in full": "，却按全部长度收费",
     "the model finds only {named} of {codes} codes in a prompt of {size}, and in a short one "
     "nearly all: parts of it are lost on the way, or the model can't read that much": (
@@ -448,7 +467,25 @@ TEXTS = {
     ),
     "not tested, because the model finds only {named} of {codes} codes even in a text of {words} "
     "words": "没有测试，因为在只有 {words} 个单词的短文里，{codes} 个编码模型也只找到 {named} 个",
+    "the model finds the codes in a short text, but its answers to a prompt of {size} do not end "
+    "within {n:,} tokens: the end of the prompt is lost on the way, with the question in it, or "
+    "the model can't read that much": (
+        "短文里的编码模型找得到，换成 {size} 的提示词，回答写到 {n:,} 个 token 还停不下来："
+        "要么结尾连同问题一起丢了，要么模型读不了这么长"
+    ),
+    "not tested, because the model's answers don't end within {n:,} tokens": (
+        "没有测试，因为模型的回答写到 {n:,} 个 token 还没有写完"
+    ),
     "the endpoint refuses a prompt of {n:,} words: {why}": "接口拒绝 {n:,} 个单词的提示词：{why}",
+    "If the same check finds all codes on the model's own API (--only context), it is this "
+    "endpoint's doing.": (
+        "拿同一项检查去测官方接口（加 --only context），如果编码都找得到，就是这个接口的问题。"
+    ),
+    "Text 3 asked by name for a code that was missing both times.": (
+        "第 3 篇点名问了一个两次都漏掉的编码。"
+    ),
+    "Text 3 asked by name for a code that was missing both times, and for the nearest one that "
+    "never was.": "第 3 篇点名问了两个编码：一个两次都漏掉，另一个离它最近，两次都找到了。",
     # The names of the checks
     "the token limit is honoured": "遵守 token 上限",
     "usage is reported and adds up": "报告了用量，而且对得上",
@@ -662,6 +699,10 @@ TEXTS = {
         "如果差异明显，比较在发出 30% 的请求后就会结束。"
     ),
     "The reference gets as many of its requests.": "参照也会收到同样多的比较请求。",
+    "The long prompt is sent up to three times if the model leaves out parts of it, and up to five "
+    "times if some of its answers don't end either.": (
+        "长提示词平时只发一次；模型漏掉其中的内容时，最多发三次；有的回答还写不完时，最多发五次。"
+    ),
     "A model that reasons before it answers uses many more answer tokens.": (
         "先思考再回答的模型，回答 token 会多得多。"
     ),

@@ -89,6 +89,7 @@ class Behaviour:
     keeps: tuple[int, int] | None = None
     bills_what_it_keeps: bool = False
     overlooks: float = 0.0  # chance that the model overlooks something in its prompt
+    thinks_about_length: float = 0.0  # tokens of reasoning for each word of the prompt
     # What becomes of tools: "ignored", "refused" (a 400), "broken stream" (arguments that end
     # too early), "no reason" (the call is there, but nothing says so) or "no way back" (the
     # endpoint refuses its own calls when they are sent back).
@@ -255,8 +256,16 @@ class FakeServer:
         rng = random.Random(seed)
         limit = max_tokens * 3 if b.ignore_max_tokens else max_tokens
         if boxes := re.findall(r"The code of box (\d+) is (\d+)\.\s", self.kept(prompt)):
+            asked = re.findall(r"of box (\d+)", prompt.partition("Give the code ")[2])
             read = [f"{box}: {code}" for box, code in boxes if rng.random() >= b.overlooks]
-            return [self.say("\n".join(read) or "There are none.")]
+            if asked:  # by name, which no model finds hard
+                read = [f"{box}: {code}" for box, code in boxes if box in asked]
+            answer = self.say("\n".join(read) or "There are none.")
+            thought = [0] * int(b.thinks_about_length * len(prompt.split()))
+            if len(thought) + len(answer.ids) <= limit:
+                return [replace(answer, thought=thought)]
+            ids = answer.ids[: max(0, limit - len(thought))]
+            return [Answer(ids, self.tok.decode(ids), "length", thought[:limit])]
         out = []
         for _ in range(n):
             thought: list[int] = []

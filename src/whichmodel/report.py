@@ -780,10 +780,11 @@ class Report:
             "|---:|---:|---|",
             *(
                 f"| {i} | {'–' if tokens is None else f'{tokens:,}'} "
-                f"| {' '.join('■' if seen else '□' for seen in codes)} |"
+                f"| {' '.join('·' if seen is None else '■' if seen else '□' for seen in codes)} |"
                 for i, (tokens, codes) in enumerate(rows, 1)
             ),
             "",
+            *(line for note in self.context.notes() for line in (note, "")),
         ]
 
     def _checks_section(self) -> list[str]:

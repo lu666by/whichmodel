@@ -32,7 +32,7 @@ You can also [**read a sample report in your browser**](https://lu666by.github.i
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lu666by/whichmodel/main/docs/assets/report-dark.png">
-    <img src="https://raw.githubusercontent.com/lu666by/whichmodel/main/docs/assets/report-light.png" width="846" alt="The report of an audit. Verdict: DIFFERENT, it answers like claude-haiku-4.5, not like claude-opus-4.8. Below it, one line each: the prompts are counted with another model's tokenizer, every request is billed 412 hidden tokens, the first 70% of a long prompt never reach the model, repeated prompts cost the full price, 13 of 13 API checks passed.">
+    <img src="https://raw.githubusercontent.com/lu666by/whichmodel/main/docs/assets/report-light.png" width="846" alt="The report of an audit. Verdict: DIFFERENT, it answers like claude-haiku-4.5, not like claude-opus-4.8. Below it, one line each: the prompts are counted with another model's tokenizer, every request is billed 412 hidden tokens, the model does not see the first 70% of a long prompt, repeated prompts cost the full price, 13 of 13 API checks passed.">
   </picture>
   <br>
   <sub>The demo. The relay is made up: it sells Claude Opus 4.8 and answers with what Claude Haiku 4.5 answered in public data.<br>
@@ -88,7 +88,7 @@ watch the relay that your team depends on.
 | **Is it that model?** | Questions without a right answer, like "name a random animal", have favourite answers that differ from model to model. An exact statistical test compares the endpoint's answers with the real model's. |
 | **Who counts the tokens?** | Every family of models cuts text into tokens in its own way. 24 odd pieces of text and the bill for each of them show whose tokenizer is at work, that of closed models included. |
 | **Is there a hidden prompt?** | Tokens that every request is billed on top of what the real model's hosts bill. |
-| **Does a long prompt arrive whole?** | Ten codes hidden in 32,000 words: the ones that the model can't name were cut off on the way. |
+| **Does a long prompt arrive whole?** | Ten codes hidden in 32,000 words. If the same part is missing twice, the model is asked for a code from there by name. If it doesn't know that one either, the prompt is cut on the way, or is more than the model can take in. |
 | **Does the cache save you money?** | A long prompt four times over: is it read from the cache, written again each time, or billed in full? |
 | **Do tools work?** | A tool call, whole and in a stream, and an answer to the tool's result. |
 | **Is the bill for the answers right?** | The endpoint counts its own answers again when they are sent back as a prompt. |
@@ -97,9 +97,13 @@ watch the relay that your team depends on.
 
 ## How sure can you be?
 
-If both sides are the same model, whichmodel calls them different in at most 1% of audits (`--alpha`).
-That is not an estimate: the p-value comes from shuffling the answers between the two sides, which is
-exact whatever the model. How often it catches another model was measured on
+If both sides are the same model, served in the same way, whichmodel calls them different in at most 1% of
+audits (`--alpha`). That is not an estimate: the p-value comes from shuffling the answers between the two
+sides, which is exact whatever the model. Another host can serve the same model differently, quantised for
+example, and then its answers may really differ: compared with the public models, 8.5% of audits called
+the claimed model different at one of its other hosts.
+
+How often it catches another model was measured on
 [published answers](https://doi.org/10.5281/zenodo.21278557) of 136 real ones, every pair of them:
 
 <p align="center">
@@ -160,10 +164,17 @@ key, a test of the names that one endpoint sells against each other, and one pag
 
 ## What it costs
 
-A full audit sends about 370 requests with 67,000 tokens of prompts and 10,000 tokens of answers, half of
-them for the one long prompt. At the price of Claude Opus 5.6 ($4 and $20 per million) that is about
-$0.46; a model that reasons before it answers needs more. `--only equality` with a recording ends after 60
-to 200 requests, for a few cents. `--dry-run` tells you before anything is sent.
+| `whichmodel audit` | requests | prompt tokens | answer tokens | Claude Opus 5.6 |
+|---|---:|---:|---:|---:|
+| `--only known` | 61 | 4,600 | 240 | $0.02 |
+| `--only equality --reference FILE` | 60 to 200 | up to 6,300 | up to 1,000 | up to $0.05 |
+| everything, without a reference | 165 | 58,000 | 6,900 | $0.37 |
+| everything, with `--reference-url` | 365 | 71,000 | 8,900 | $0.46 |
+
+That is at $4 and $20 per million tokens, without the 200 requests that go to the live reference. About half
+of the prompt tokens are the one long text, and up to two more like it follow if the model leaves out parts
+of the first. A model that reasons before it answers needs more tokens for its answers. `--dry-run` tells you
+before anything is sent.
 
 ## Limits
 

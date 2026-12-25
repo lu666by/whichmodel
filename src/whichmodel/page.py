@@ -323,7 +323,10 @@ def _caching(caching: Caching) -> str:
 def _context(context: Context) -> str:
     rows = []
 
-    def cell(place: float, seen: bool) -> str:
+    def cell(place: float, seen: bool | None) -> str:
+        if seen is None:
+            tip = say("the code after {place:.0%} of the text: not asked for", place=place)
+            return f'<i class="off" data-tip="{tip}"></i>'
         tip = (
             say("the code after {place:.0%} of the text: found", place=place)
             if seen
@@ -349,6 +352,10 @@ def _context(context: Context) -> str:
         ("there", say("a code that the model found")),
         ("no", say("one that it did not find")),
     ]
+    for note in context.notes():
+        about += note if spoken() == "zh" else f" {note}"
+    if context.third():
+        keys.append(("off", say("one that it was not asked for")))
     ends = f"<span>{say('beginning of the text')}</span><span>{say('end')}</span>"
     return _section(
         say("Does a long prompt arrive whole?"),
@@ -608,6 +615,7 @@ max-width:680px}
 .cells i{width:13px;height:13px;border-radius:3px;background:var(--wash)}
 .cells .yes{background:var(--there)}
 .no{background:var(--wash);box-shadow:inset 0 0 0 1px var(--mute)}
+.off,.cells .off{background:none;box-shadow:inset 0 0 0 1px var(--line)}
 .long .row{grid-template-columns:62px minmax(0,1fr) 104px}
 .long b{white-space:nowrap}
 .long .cells i{width:auto;max-width:none;flex:1;height:20px}
