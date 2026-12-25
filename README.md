@@ -27,6 +27,8 @@ testing, and nowhere else.
 uvx whichmodel demo
 ```
 
+You can also [**read a sample report in your browser**](https://lu666by.github.io/whichmodel/), with nothing to install.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lu666by/whichmodel/main/docs/assets/report-dark.png">

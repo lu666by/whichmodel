@@ -23,6 +23,8 @@
 uvx whichmodel demo --lang zh
 ```
 
+不想装，也可以[**在浏览器里直接看一份示例报告**](https://lu666by.github.io/whichmodel/zh.html)。
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lu666by/whichmodel/main/docs/assets/report-zh-dark.png">
