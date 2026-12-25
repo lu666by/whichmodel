@@ -221,6 +221,52 @@ def test_a_short_answer_that_never_ends_says_nothing_about_long_ones():
     assert found.status == "info" and "don't end within 4,096 tokens" in found.detail
 
 
+@pytest.mark.parametrize(
+    ("answers", "rooms", "status", "says"),
+    [
+        (["long"], [512], "info", "don't end within 512 tokens"),
+        (["ends", "long", "long"], [512] * 3, "warn", "do not end within 512 tokens"),
+        (["ends", "long", "ends"], [512] * 3, "pass", "arrives whole"),
+        # Both went on past the smaller limit, but only one of them was asked for more.
+        (["ends", "long", "brief", "brief"], [512] * 3 + [ROOMY], "warn", "within 512 tokens"),
+    ],
+)
+def test_a_list_that_is_already_too_long_gets_no_more_room(answers, rooms, status, says):
+    """It would go on past any limit, and a slow endpoint takes minutes to get there."""
+
+    class Rambler(Reader):
+        asked = ()
+
+        async def chat(self, messages, **params):
+            out = await super().chat(messages, **params)
+            kind = answers[len(self.asked)]
+            self.asked += (params["max_tokens"],)
+            if kind == "ends":
+                return out
+            text = "The code of box 1 is 12345.\n" * (30 if kind == "long" else 3)
+            return replace(out, text=text, cut_off=True)
+
+    rambler = Rambler(lambda n, asked: range(CODES))
+    found = asyncio.run(try_context(rambler, WORDS, seed=1))
+    assert found.status == status and says in found.detail
+    assert list(rambler.asked) == rooms
+
+
+def test_a_model_that_thinks_aloud_gets_more_room_for_a_longer_text():
+    """Without a parser for it on the server, all of its reasoning stands in front of the list."""
+
+    class Thinker(Reader):
+        async def chat(self, messages, **params):
+            out = await super().chat(messages, **params)
+            thought = "Okay, let me go through the text and look for the boxes. " * 20
+            if self.texts and params["max_tokens"] < ROOMY:
+                return replace(out, text=thought, cut_off=True)
+            return replace(out, text=f"{thought}\n</think>\n\n{out.text}")
+
+    found = asyncio.run(try_context(Thinker(lambda n, asked: range(CODES)), WORDS, seed=1))
+    assert found.status == "pass" and len(found.found) == 1
+
+
 def test_reasoning_that_uses_up_the_limit_is_no_refusal(serve):
     """GPT-5 answers that with a 400, like a prompt that is too long."""
     found = look(serve(budget_error=True, reasoning_tokens=600))

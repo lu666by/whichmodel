@@ -16,6 +16,10 @@ The bill is a proof: what was never counted never arrived.
 
 A model that never got the end of the text never got the question there either, and small ones
 then write on and on.  That is a warning if it happens twice, and the short text got an answer.
+
+An answer has room for more tokens than a list takes, and gets a larger limit if reasoning used
+them up.  One that is longer by then than all the codes would be does not: it would only go on, and
+keep a slow endpoint busy for minutes.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ from dataclasses import dataclass
 
 from .caching import random_words
 from .client import ROOMY, APIError, Client
+from .equality import answer
 from .language import say
 from .wire import Completion
 
@@ -34,6 +39,7 @@ SHORT = 400  # words of the short one
 CODES = 10  # in either of them
 SLIPS = 2  # codes of a text that a model may overlook here and there
 BILLED = 0.8  # share of the text that has to be on the bill
+ROOM = 512  # tokens for an answer; a list of all codes takes fewer, and fewer characters, too
 
 BEFORE = (
     f"The text below is made of random words, but {CODES} of its lines give the code of a box, "
@@ -74,11 +80,11 @@ class Context:
 
 
 class _Endless(Exception):
-    """The answer fills even the larger limit, so nobody knows what it would still have named."""
+    """The answer was still going on after ``room`` tokens, and more of them would be no use."""
 
-    def __init__(self, out: Completion, seen: Seen) -> None:
+    def __init__(self, out: Completion, seen: Seen, room: int) -> None:
         super().__init__("the answer does not end")
-        self.out, self.seen = out, seen
+        self.out, self.seen, self.room = out, seen, room
 
 
 def write(words: int, rng: random.Random, only: Sequence[int] = ()) -> tuple[str, list[str]]:
@@ -132,17 +138,17 @@ def judge(
     short: int | None,
     billed: list[int | None],
     found: list[Seen],
-    ended: bool = True,
+    endless: int = 0,
 ) -> Context | None:
     """What the answers about the long texts say, and the bills; ``short`` is the short one's.
 
     ``None`` if that takes another answer: a second list if the first has gaps, and an answer to
-    the direct question if both have the same.  Not ``ended`` means that the last of the answers
-    was still going on at the limit.
+    the direct question if both have the same.  If the answers don't end, the last of ``found`` is
+    from one of these, and ``endless`` is the number of tokens after which they still went on.
     """
     lists = found[:2]
     gaps = [row.count(False) for row in lists]
-    if not lists or (len(lists) == 1 and gaps[0] and ended):
+    if not lists or (len(lists) == 1 and gaps[0] and not endless):
         return None
     paid = max((n for n in billed if n is not None), default=None)
     words = say("{n:,} words", n=length)
@@ -164,18 +170,18 @@ def judge(
         detail = say(
             "the model never gets {part} of a prompt of {size}; only {paid:,} tokens are billed "
             "for it",
-            part=(where if ended else "") or say("parts"),
+            part=("" if endless else where) or say("parts"),
             size=words,
             paid=paid,
         )
         return verdict("fail", detail)
-    if not ended:
+    if endless:
         detail = say(
             "the model finds the codes in a short text, but its answers to a prompt of {size} do "
             "not end within {n:,} tokens: the end of the prompt is lost on the way, with the "
             "question in it, or the model can't read that much",
             size=size,
-            n=ROOMY,
+            n=endless,
         )
         return verdict("warn", detail, unclear=True)
     if max(gaps) - len(missing) > SLIPS:
@@ -219,7 +225,7 @@ def judge(
 
 
 async def try_context(
-    client: Client, length: int = LENGTH, *, seed: int | None = None, max_tokens: int = 512
+    client: Client, length: int = LENGTH, *, seed: int | None = None, max_tokens: int = ROOM
 ) -> Context:
     rng = random.Random(seed)
     room = max_tokens
@@ -239,9 +245,11 @@ async def try_context(
                 asked = only or range(CODES)
                 seen = [code in said if i in asked else None for i, code in enumerate(codes)]
                 if not out.cut_off or False not in seen:
+                    if "</think>" in out.text:  # and it may think longer about a longer text
+                        room = ROOMY
                     return out.prompt_tokens, seen
-                if room >= ROOMY:
-                    raise _Endless(out, seen)
+                if room >= ROOMY or len(answer(out.text)) >= ROOM:
+                    raise _Endless(out, seen, room)
             room = ROOMY  # reasoning can use up the limit, and a list that breaks off has gaps
 
     def untested(detail: str) -> Context:
@@ -251,7 +259,7 @@ async def try_context(
     billed: list[int | None] = []
     found: list[Seen] = []
     able = False  # to do the task at all
-    endless = 0
+    endless: list[int] = []  # how long the answers got that did not end
     try:
         short, seen = await ask(SHORT)
         if seen.count(False) > SLIPS:
@@ -268,8 +276,8 @@ async def try_context(
             try:
                 tokens, seen = await ask(length, aim(found) if len(found) == 2 else ())
             except _Endless as exc:
-                endless += 1
-                if endless == 2 or not exc.out.text.strip():  # it only reasoned
+                endless.append(exc.room)
+                if len(endless) == 2 or not exc.out.text.strip():  # it only reasoned
                     raise
                 continue
             except APIError as exc:
@@ -280,15 +288,15 @@ async def try_context(
             billed.append(tokens)
             found.append(seen)
     except _Endless as exc:
-        verdict = None
+        verdict, limit = None, min([*endless, exc.room])
         if able:
             billed.append(exc.out.prompt_tokens)
             found.append(exc.seen)
-            verdict = judge(length, short, billed, found, ended=False)
+            verdict = judge(length, short, billed, found, limit)
         # Reasoning alone can take that long, so without any text only the bill counts.
         if verdict is None or (verdict.status != "fail" and not exc.out.text.strip()):
             detail = say(
-                "not tested, because the model's answers don't end within {n:,} tokens", n=ROOMY
+                "not tested, because the model's answers don't end within {n:,} tokens", n=limit
             )
             return untested(detail)
     return verdict

@@ -5,11 +5,9 @@ every long one, as if a relay had cut it out and billed it all the same.  For a 
 computer:
 
     nanoserve serve HuggingFaceTB/SmolLM2-360M-Instruct --device cuda
-    python benchmarks/long_prompts.py http://127.0.0.1:8000/v1 HuggingFaceTB/SmolLM2-360M-Instruct \
-        --room 1024
+    python benchmarks/long_prompts.py http://127.0.0.1:8000/v1 HuggingFaceTB/SmolLM2-360M-Instruct
 
-Small models are the hard case: they overlook things, and some of their answers never end.  With
---room these are given up earlier than by the check itself, which waits for 4,096 tokens.
+Small models are the hard case: they overlook things, and some of their answers never end.
 """
 
 from __future__ import annotations
@@ -26,7 +24,6 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from whichmodel import context
 from whichmodel.client import Client
 from whichmodel.context import SHORT, Context, try_context
 from whichmodel.wire import Completion
@@ -74,11 +71,9 @@ def main() -> None:
     p.add_argument("--api-key-env", default="OPENAI_API_KEY", metavar="VARIABLE")
     p.add_argument("--words", type=int, default=1000, help="length of the long texts")
     p.add_argument("--runs", type=int, default=25, help="audits for each kind of cut")
-    p.add_argument("--room", type=int, default=context.ROOMY, help="tokens for an answer")
     p.add_argument("--concurrency", type=int, default=16)
     p.add_argument("--json", type=Path, help="save every answer here")
     args = p.parse_args()
-    context.ROOMY = args.room
     rows = []
     print("prompt | problem | warning | fine | no verdict")
     for cut in CUTS:

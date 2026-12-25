@@ -13,8 +13,9 @@ The check hides ten codes in a long text and asks for all of them. Three things 
 * **Two lists that each miss what the other has**, one half of the codes and then the other half,
   passed as a prompt that arrives whole. That is a warning now.
 * **An answer that ends at the token limit**, as a reasoning model's can, was read as if the codes
-  after that point were missing. The question is now repeated with room for 4,096 tokens. If the
-  answers to two long texts don't end within these either, the report says just that.
+  after that point were missing. The question is now repeated with room for 4,096 tokens, unless the
+  answer is already longer than a list of all codes and would only go on. If the answers to two long
+  texts don't end, the report says just that.
 
 If the model doesn't know the missing code when asked by name, that is a problem as before, but the
 report names both possible causes, that the prompt is cut on the way or that it is more than the model
