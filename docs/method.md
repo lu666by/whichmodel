@@ -396,8 +396,12 @@ The first line that applies is the verdict:
 | asked by name, the model knows a code that it left out twice | a warning: the prompt arrives, and the model overlooks this part of it when it lists |
 | both lists miss the same part, and asked by name, the model knows only the code next to it | a failure: the model does not see this part |
 | others are missing twice | a warning: parts are lost, or the model can't read that much |
-| the answer to the short text ends, and those to two long ones go on past 4,096 tokens | a warning: the end is lost, with the question in it, or the model can't read that much |
+| the answer to the short text ends, and those to two long ones go on and on | a warning: the end is lost, with the question in it, or the model can't read that much |
 | the prompt is refused, the short text fails, or the model reasons for more than 4,096 tokens | no verdict, with the reason |
+
+An answer has room for 512 tokens, more than a list of all codes takes. If reasoning has used them up,
+the question is repeated with room for 4,096. An answer that is longer by then than such a list would
+only go on, and keep a slow endpoint busy for minutes, so that one is given up.
 
 **Only the bill is a proof.** In the other failure, the prompt was cut on the way, or it is more than
 this model can take in: a server can cut it to the size of the context by itself, and the answers look
@@ -418,15 +422,14 @@ words:
 
 | what reaches the model | failure | warning | fine | no verdict |
 |---|---:|---:|---:|---:|
-| everything | 0 | 8 | 15 | 2 |
-| all but the first 50% | 17 | 5 | 0 | 3 |
-| all but the part between 30% and 70% | 3 | 19 | 0 | 3 |
-| all but the last 50% | 0 | 22 | 0 | 3 |
+| everything | 0 | 8 | 14 | 3 |
+| all but the first 50% | 17 | 6 | 0 | 2 |
+| all but the part between 30% and 70% | 3 | 20 | 0 | 2 |
+| all but the last 50% | 0 | 23 | 0 | 2 |
 
 So nothing that was whole is called a failure, and nothing that was cut is called fine. It is a hard
-case: a model this small overlooks a lot even in 1,000 words, and some of its answers never end (they
-were given up after 1,024 tokens here, not 4,096). Large models with 32,000 words have not been
-measured.
+case: a model this small overlooks a lot even in 1,000 words, and some of its answers never end. Large
+models with 32,000 words have not been measured.
 
 ## 8. Latency
 
